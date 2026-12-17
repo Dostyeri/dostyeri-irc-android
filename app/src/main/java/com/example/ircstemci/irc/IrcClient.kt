@@ -1,0 +1,323 @@
+package com.example.ircstemci.irc
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SSLSocketFactory
+
+object DostYeriVarsayilan {
+    const val SUNUCU_ADI = "DostYeri.Org"
+    const val HOST = "irc.dostyeri.org"
+    const val PORT_TCP = 6667
+    const val PORT_TLS = 6697
+    const val VARSAYILAN_NICK = "DostKullanici"
+    const val VARSAYILAN_KANAL = "#Sohbet"
+}
+
+class IrcClient(private val scope: CoroutineScope) {
+
+    private val _baglantiDurumu = MutableStateFlow("Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})")
+    val baglantiDurumu: StateFlow<String> = _baglantiDurumu.asStateFlow()
+
+    private val _pencereMesajlari = MutableStateFlow<Map<String, List<String>>>(mapOf("Sunucu" to emptyList()))
+    val pencereMesajlari: StateFlow<Map<String, List<String>>> = _pencereMesajlari.asStateFlow()
+
+    private val _kanalKullanicilari = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val kanalKullanicilari: StateFlow<Map<String, List<String>>> = _kanalKullanicilari.asStateFlow()
+
+    private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
+    val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
+
+    private var aktifNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
+    private var socket: Socket? = null
+    private var writer: BufferedWriter? = null
+    private var okumaJob: Job? = null
+
+    fun baglan(
+        host: String = DostYeriVarsayilan.HOST,
+        port: Int = DostYeriVarsayilan.PORT_TCP,
+        nick: String = DostYeriVarsayilan.VARSAYILAN_NICK,
+        ilkKanal: String = DostYeriVarsayilan.VARSAYILAN_KANAL,
+        useTls: Boolean = false
+    ) {
+        baglantiyiKes()
+        aktifNick = nick.trim().ifBlank { DostYeriVarsayilan.VARSAYILAN_NICK }
+        val hedefHost = host.trim().ifBlank { DostYeriVarsayilan.HOST }
+
+        _baglantiDurumu.value = "Bağlanıyor ($hedefHost:$port)..."
+        _pencereMesajlari.value = mapOf("Sunucu" to emptyList())
+        _kanalKullanicilari.value = emptyMap()
+        _pencereler.value = listOf("Sunucu")
+
+        okumaJob = scope.launch(Dispatchers.IO) {
+            try {
+                val yeniSocket: Socket = if (useTls) {
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    val sslSocket = factory.createSocket()
+                    sslSocket.connect(InetSocketAddress(hedefHost, port), 10_000)
+                    sslSocket
+                } else {
+                    val tcpSocket = Socket()
+                    tcpSocket.connect(InetSocketAddress(hedefHost, port), 10_000)
+                    tcpSocket
+                }
+                socket = yeniSocket
+
+                val reader = BufferedReader(InputStreamReader(yeniSocket.getInputStream(), Charsets.UTF_8))
+                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charsets.UTF_8))
+                writer = yeniWriter
+
+                pencereEkle("Sunucu")
+                mesajEkle("Sunucu", "*** $hedefHost:$port (${if (useTls) "TLS" else "TCP"}) bağlandı.")
+                _baglantiDurumu.value = "Bağlandı ($aktifNick)"
+
+                hamGonder("NICK $aktifNick")
+                hamGonder("USER $aktifNick 0 * :DostYeriIRC")
+
+                if (ilkKanal.isNotBlank()) {
+                    kanalaKatil(ilkKanal)
+                }
+
+                var satir: String?
+                while (yeniSocket.isConnected && !yeniSocket.isClosed) {
+                    satir = reader.readLine() ?: break
+                    satiriIsle(satir)
+                }
+            } catch (e: Exception) {
+                mesajEkle("Sunucu", "*** Bağlantı hatası: ${e.localizedMessage ?: e.message}")
+            } finally {
+                _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
+                mesajEkle("Sunucu", "*** Bağlantı kapandı.")
+            }
+        }
+    }
+
+    fun kanalaKatil(kanalAdi: String) {
+        val temiz = kanalAdi.trim()
+        if (temiz.isBlank()) return
+        val kanal = if (temiz.startsWith("#") || temiz.startsWith("&")) temiz else "#$temiz"
+        pencereEkle(kanal)
+        scope.launch(Dispatchers.IO) {
+            hamGonder("JOIN $kanal")
+        }
+    }
+
+    fun ozelPencereAc(kullaniciAdi: String) {
+        val temizNick = kullaniciAdi.trim().removePrefix("~").removePrefix("&")
+            .removePrefix("@").removePrefix("%").removePrefix("+")
+        if (temizNick.isNotBlank()) {
+            pencereEkle(temizNick)
+        }
+    }
+
+    private fun satiriIsle(satir: String) {
+        if (satir.startsWith("PING")) {
+            val payload = satir.removePrefix("PING").trim()
+            scope.launch(Dispatchers.IO) {
+                hamGonder("PONG $payload")
+            }
+            return
+        }
+
+        val privmsgIndex = satir.indexOf(" PRIVMSG ")
+        if (satir.startsWith(":") && privmsgIndex != -1) {
+            val gonderen = satir.substring(1, privmsgIndex).substringBefore("!")
+            val kalan = satir.substring(privmsgIndex + " PRIVMSG ".length)
+            val hedef = kalan.substringBefore(" ")
+            val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
+
+            val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
+            pencereEkle(pencere)
+            mesajEkle(pencere, "<$gonderen> $metin")
+            return
+        }
+
+        if (satir.contains(" 353 ")) {
+            val kanalKismi = satir.substringAfter(" 353 ")
+            val kanal = kanalKismi.substringAfter("= ", missingDelimiterValue = kanalKismi.substringAfter("* ", missingDelimiterValue = ""))
+                .substringBefore(" :")
+                .trim()
+            val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
+            if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
+                val yeniUyeler = uyelerStr.split(" ").filter { it.isNotBlank() }
+                scope.launch(Dispatchers.Main) {
+                    val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
+                    _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to (mevcut + yeniUyeler).distinct())
+                }
+            }
+            return
+        }
+
+        if (satir.startsWith(":") && satir.contains(" JOIN ")) {
+            val nick = satir.substring(1).substringBefore("!")
+            val kanal = satir.substringAfter(" JOIN ").substringBefore(" ").removePrefix(":").trim()
+            if (kanal.isNotBlank()) {
+                pencereEkle(kanal)
+                mesajEkle(kanal, "*** $nick kanala katıldı ($kanal)")
+                kullaniciEkle(kanal, nick)
+            }
+            return
+        }
+
+        if (satir.startsWith(":") && satir.contains(" PART ")) {
+            val nick = satir.substring(1).substringBefore("!")
+            val kanal = satir.substringAfter(" PART ").substringBefore(" ").trim()
+            if (kanal.isNotBlank()) {
+                mesajEkle(kanal, "*** $nick kanaldan ayrıldı")
+                kullaniciCikar(kanal, nick)
+            }
+            return
+        }
+
+        mesajEkle("Sunucu", satir)
+    }
+
+    fun mesajVeyaKomutGonder(pencere: String, girdi: String) {
+        val metin = girdi.trim()
+        if (metin.isEmpty()) return
+
+        if (metin.startsWith("/")) {
+            komutIsle(pencere, metin.drop(1))
+            return
+        }
+
+        if (pencere == "Sunucu") {
+            mesajEkle("Sunucu", "*** Sunucu sekmesine doğrudan mesaj yerine /join #Sohbet yazabilirsin.")
+            return
+        }
+
+        scope.launch(Dispatchers.IO) {
+            hamGonder("PRIVMSG $pencere :$metin")
+            mesajEkle(pencere, "<$aktifNick> $metin")
+        }
+    }
+
+    private fun komutIsle(aktifPencere: String, komutSatiri: String) {
+        val parcalar = komutSatiri.split(" ", limit = 2)
+        val komut = parcalar[0].lowercase()
+        val arg = parcalar.getOrElse(1) { "" }.trim()
+
+        scope.launch(Dispatchers.IO) {
+            when (komut) {
+                "join", "j" -> if (arg.isNotBlank()) kanalaKatil(arg)
+                "nick" -> if (arg.isNotBlank()) {
+                    aktifNick = arg
+                    hamGonder("NICK $arg")
+                }
+                "whois" -> if (arg.isNotBlank()) hamGonder("WHOIS $arg")
+                "kick" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
+                    val hedefNick = arg.substringBefore(" ")
+                    val sebep = arg.substringAfter(" ", missingDelimiterValue = "Sebep belirtilmedi")
+                    hamGonder("KICK $aktifPencere $hedefNick :$sebep")
+                }
+                "op" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
+                    hamGonder("MODE $aktifPencere +o $arg")
+                }
+                "voice" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
+                    hamGonder("MODE $aktifPencere +v $arg")
+                }
+                "msg", "query", "pv" -> {
+                    val hedef = arg.substringBefore(" ")
+                    val mesaj = arg.substringAfter(" ", missingDelimiterValue = "")
+                    if (hedef.isNotBlank()) {
+                        pencereEkle(hedef)
+                        if (mesaj.isNotBlank()) {
+                            hamGonder("PRIVMSG $hedef :$mesaj")
+                            mesajEkle(hedef, "<$aktifNick> $mesaj")
+                        }
+                    }
+                }
+                else -> hamGonder(komutSatiri)
+            }
+        }
+    }
+
+    fun kullaniciHareketiGonder(kanal: String, hamKullanici: String, hareket: String) {
+        val temizNick = hamKullanici.trim().removePrefix("~").removePrefix("&")
+            .removePrefix("@").removePrefix("%").removePrefix("+")
+        if (temizNick.isBlank()) return
+
+        when (hareket) {
+            "PV" -> ozelPencereAc(temizNick)
+            "Whois" -> scope.launch(Dispatchers.IO) { hamGonder("WHOIS $temizNick") }
+            "Kick" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("KICK $kanal $temizNick :Kick") }
+            "Op ver (+o)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +o $temizNick") }
+            "Voice ver (+v)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +v $temizNick") }
+        }
+    }
+
+    fun hamGonder(komut: String) {
+        try {
+            val w = writer ?: return
+            w.write("$komut\r\n")
+            w.flush()
+        } catch (e: Exception) {
+            mesajEkle("Sunucu", "*** Gönderim hatası: ${e.localizedMessage ?: e.message}")
+        }
+    }
+
+    fun baglantiyiKes() {
+        okumaJob?.cancel()
+        okumaJob = null
+        try {
+            writer?.close()
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        writer = null
+        socket = null
+    }
+
+    private fun pencereEkle(pencere: String) {
+        scope.launch(Dispatchers.Main) {
+            if (!_pencereler.value.contains(pencere)) {
+                _pencereler.value = _pencereler.value + pencere
+            }
+            if (!_pencereMesajlari.value.containsKey(pencere)) {
+                _pencereMesajlari.value = _pencereMesajlari.value + (pencere to emptyList())
+            }
+        }
+    }
+
+    private fun mesajEkle(pencere: String, satir: String) {
+        scope.launch(Dispatchers.Main) {
+            pencereEkle(pencere)
+            val mevcut = _pencereMesajlari.value[pencere].orEmpty()
+            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to (mevcut + satir))
+        }
+    }
+
+    private fun kullaniciEkle(kanal: String, nick: String) {
+        scope.launch(Dispatchers.Main) {
+            val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
+            val varMi = mevcut.any {
+                it.removePrefix("~").removePrefix("&").removePrefix("@").removePrefix("%").removePrefix("+")
+                    .equals(nick, ignoreCase = true)
+            }
+            if (!varMi) {
+                _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to (mevcut + nick))
+            }
+        }
+    }
+
+    private fun kullaniciCikar(kanal: String, nick: String) {
+        scope.launch(Dispatchers.Main) {
+            val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
+            val kalan = mevcut.filterNot {
+                it.removePrefix("~").removePrefix("&").removePrefix("@").removePrefix("%").removePrefix("+")
+                    .equals(nick, ignoreCase = true)
+            }
+            _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to kalan)
+        }
+    }
+}
