@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -126,6 +127,40 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+private val nickRenkleri = listOf(
+    Color(0xFFB03030), Color(0xFF1E6FB8), Color(0xFF2E8B57), Color(0xFF8E44AD),
+    Color(0xFFD35400), Color(0xFF00838F), Color(0xFFAD1457), Color(0xFF5D4037),
+    Color(0xFF3949AB), Color(0xFF6A8E00)
+)
+
+// [saat] gri, (nick) nicke özel renk, ** sistem mesajı mavi/yeşil.
+fun mesajMetni(satir: String, saatGoster: Boolean): AnnotatedString {
+    val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
+    val govde = satir.substring(saatSonu).trimStart()
+    return buildAnnotatedString {
+        if (saatGoster && saatSonu > 0) {
+            withStyle(SpanStyle(color = Color(0xFF757575))) { append(satir.substring(0, saatSonu) + " ") }
+        }
+        when {
+            govde.startsWith("**") -> withStyle(SpanStyle(color = Color(0xFF2F5D7C))) {
+                append(renkliMetin(govde))
+            }
+            govde.startsWith("(") && govde.contains(") ") -> {
+                val nick = govde.substring(1, govde.indexOf(") "))
+                val renk = nickRenkleri[kotlin.math.abs(nick.lowercase().hashCode()) % nickRenkleri.size]
+                withStyle(SpanStyle(color = renk, fontWeight = FontWeight.Bold)) { append("($nick) ") }
+                append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
+            }
+            govde.startsWith("-") && govde.contains("- ") -> {
+                val gonderen = govde.substring(1, govde.indexOf("- "))
+                withStyle(SpanStyle(color = Color(0xFFB03030), fontWeight = FontWeight.Bold)) { append("-$gonderen- ") }
+                append(renkliMetin(govde.substring(govde.indexOf("- ") + 2)))
+            }
+            else -> append(renkliMetin(govde))
+        }
+    }
+}
+
 @Composable
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
@@ -148,6 +183,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
+    var ayarlarAcik by remember { mutableStateOf(false) }
+    var saatGoster by remember { mutableStateOf(true) }
+    var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
 
     LaunchedEffect(pencereler) {
@@ -233,6 +271,31 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
 
+    if (ayarlarAcik) {
+        AlertDialog(
+            onDismissRequest = { ayarlarAcik = false },
+            title = { Text("Ayarlar") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Mesajlarda saat göster", modifier = Modifier.weight(1f))
+                        Switch(checked = saatGoster, onCheckedChange = { saatGoster = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Kullanıcı listesi açık", modifier = Modifier.weight(1f))
+                        Switch(checked = kullanicilarAcik, onCheckedChange = { kullanicilarAcik = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Yazı boyutu: $yaziBoyutu", modifier = Modifier.weight(1f))
+                        TextButton(onClick = { if (yaziBoyutu > 12) yaziBoyutu-- }) { Text("A-") }
+                        TextButton(onClick = { if (yaziBoyutu < 22) yaziBoyutu++ }) { Text("A+") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { ayarlarAcik = false }) { Text("Kapat") } }
+        )
+    }
+
     if (girisEkrani) {
         Column(modifier = modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
@@ -297,7 +360,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         client.baglantiyiKes(); girisEkrani = true; menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Ayarlar") }, onClick = {
-                        girisEkrani = true; menuAcik = false
+                        ayarlarAcik = true; menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Hakkında...") }, onClick = {
                         hakkindaAcik = true; menuAcik = false
@@ -318,7 +381,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(pencere, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(pencere, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                        color = if (pencere == aktifPencere) Color.White
+                            else nickRenkleri[kotlin.math.abs(pencere.lowercase().hashCode()) % nickRenkleri.size]
+                                .copy(red = 1f, green = 0.85f, blue = 0.4f))
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
                         .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
@@ -332,7 +398,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(renkliMetin(satir), fontSize = 16.sp,
+                    Text(mesajMetni(satir, saatGoster), fontSize = yaziBoyutu.sp,
                         modifier = Modifier.padding(vertical = 2.dp))
                 }
             }
