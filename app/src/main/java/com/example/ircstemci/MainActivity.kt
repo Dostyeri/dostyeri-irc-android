@@ -223,9 +223,15 @@ fun AyarBaslik(metin: String) {
 }
 
 @Composable
-fun AyarAlan(etiket: String, deger: String, degisti: (String) -> Unit) {
+fun AyarAlan(etiket: String, deger: String, gece: Boolean = false, degisti: (String) -> Unit) {
     OutlinedTextField(value = deger, onValueChange = degisti,
-        label = { Text(etiket) }, singleLine = true,
+        label = { Text(etiket, color = if (gece) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = if (gece) Color.White else Color.Black,
+            unfocusedTextColor = if (gece) Color.White else Color.Black,
+            cursorColor = if (gece) Color.White else Color.Black,
+            focusedContainerColor = if (gece) Color(0xFF222222) else Color.White,
+            unfocusedContainerColor = if (gece) Color(0xFF222222) else Color.White),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
 }
 
@@ -286,6 +292,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
     var ayarlarAcik by remember { mutableStateOf(false) }
+    var ayarKategori by remember { mutableStateOf("secim") }
+    var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
+    var kilitSifre by remember { mutableStateOf(prefs.getString("kilitSifre", "") ?: "") }
+    var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
+    var kilitli by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false) &&
+        !(prefs.getString("kilitSifre", "") ?: "").isBlank()) }
+    var girilenKilit by remember { mutableStateOf("") }
+    var yeniKilit by remember { mutableStateOf("") }
     var saatGoster by remember { mutableStateOf(true) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
@@ -367,7 +381,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         val gm = globalMesaj
         if (gm != null) {
             globalBanner = gm.second
-            kotlinx.coroutines.delay(20_000)
+            kotlinx.coroutines.delay(45_000)
             globalBanner = null
         }
     }
@@ -517,35 +531,153 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
 
+    if (kilitli) {
+        Column(modifier = modifier.fillMaxSize().background(Color.Black).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Text("🔒", fontSize = 56.sp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("DostyeriRC kilitli", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(20.dp))
+            OutlinedTextField(value = girilenKilit, onValueChange = { girilenKilit = it },
+                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedContainerColor = Color(0xFF222222),
+                    unfocusedContainerColor = Color(0xFF222222)),
+                modifier = Modifier.fillMaxWidth())
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = {
+                if (girilenKilit == kilitSifre) { kilitli = false; girilenKilit = "" }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Kilidi Aç") }
+        }
+        return
+    }
+
     if (ayarlarAcik) {
         Column(modifier = modifier.fillMaxSize()
             .background(if (geceModu) Color.Black else Color.White)) {
             Row(modifier = Modifier.fillMaxWidth()
-                .background(if (geceModu) Color(0xFF10222E) else Mavi)
+                .background(if (geceModu) Color(0xFF10222E) else temaRengi)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("←", color = Color.White, fontSize = 24.sp,
-                    modifier = Modifier.clickable { ayarlarAcik = false }.padding(end = 16.dp))
-                Text("DostyeriRC", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    modifier = Modifier.clickable { if (ayarKategori == "secim") ayarlarAcik = false else ayarKategori = "secim" }.padding(end = 16.dp))
+                Text(when (ayarKategori) {
+                    "gorunum" -> "Görünüm Ayarları"
+                    "gizlilik" -> "Gizlilik Ayarları"
+                    "bildirim" -> "Bildirim Ayarları"
+                    "irc" -> "IRC Ayarları"
+                    else -> "Ayarlar"
+                }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                if (ayarKategori == "secim") {
+                    listOf("gorunum" to "🎨  Görünüm Ayarları",
+                        "gizlilik" to "🔒  Gizlilik Ayarları",
+                        "irc" to "💬  IRC Ayarları",
+                        "cikis" to "🚪  Çıkış").forEach { (anahtar, baslik) ->
+                        item {
+                            Text(baslik, fontSize = 19.sp,
+                                color = if (geceModu) Color.White else Color.Black,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        if (anahtar == "cikis") {
+                                            client.cikisYap()
+                                            (context as? Activity)?.finishAffinity()
+                                        } else ayarKategori = anahtar
+                                    }
+                                    .padding(vertical = 18.dp))
+                        }
+                    }
+                }
+                if (ayarKategori == "gizlilik") {
+                    item { AyarBaslik("Uygulama kilidi") }
+                    item { AyarAnahtar("Uygulama kilidi açık", kilitAcik, geceModu) {
+                        kilitAcik = it
+                        prefs.edit().putBoolean("kilitAcik", it).apply()
+                    } }
+                    item { AyarAlan("Kilit şifresi (yeni)", yeniKilit, geceModu) { yeniKilit = it } }
+                    item { Button(onClick = {
+                        if (yeniKilit.isNotBlank()) {
+                            kilitSifre = yeniKilit
+                            prefs.edit().putString("kilitSifre", yeniKilit).apply()
+                            yeniKilit = ""
+                        }
+                    }) { Text("Şifreyi Kaydet") } }
+                    item { AyarBaslik("Bildirimler") }
+                    item { AyarAnahtar("Bildirimler açık", bildirimlerAcik, geceModu) {
+                        bildirimlerAcik = it
+                        prefs.edit().putBoolean("bildirimler", it).apply()
+                        if (!it) {
+                            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            nm.cancelAll()
+                        }
+                    } }
+                    item { AyarAnahtar("Titreşim", titresim, geceModu) { titresim = it } }
+                }
+                if (ayarKategori == "irc") {
                 item { AyarBaslik("Takma isim") }
-                item { AyarAlan("Takma isim", nick) { nick = it } }
+                item { AyarAlan("Takma isim", nick, geceModu) { nick = it } }
                 item { AyarBaslik("Sunucular") }
-                item { AyarAlan("Adres", sunucuAdres) { sunucuAdres = it } }
-                item { AyarAlan("Port", sunucuPort) { sunucuPort = it.filter { c -> c.isDigit() } } }
-                item { AyarAlan("Şifre (sunucu)", sunucuSifre) { sunucuSifre = it } }
+                item { AyarAlan("Adres", sunucuAdres, geceModu) { sunucuAdres = it } }
+                item { AyarAlan("Port", sunucuPort, geceModu) { sunucuPort = it.filter { c -> c.isDigit() } } }
+                item { AyarAlan("Şifre (sunucu)", sunucuSifre, geceModu) { sunucuSifre = it } }
                 item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan, geceModu) { sslKullan = it } }
                 item { AyarBaslik("Kimlik doğrulama") }
-                item { AyarAlan("NickServ şifresi", nickServSifre) { nickServSifre = it } }
-                item { AyarAlan("Oper şifresi", operSifre) { operSifre = it } }
-                item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar) { ozelKomutlar = it } }
+                item { AyarAlan("NickServ şifresi", nickServSifre, geceModu) { nickServSifre = it } }
+                item { AyarAlan("Oper şifresi", operSifre, geceModu) { operSifre = it } }
+                item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar, geceModu) { ozelKomutlar = it } }
                 item { AyarBaslik("Kanallar") }
-                item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar) { otoKanallar = it } }
+                item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar, geceModu) { otoKanallar = it } }
                 item { AyarBaslik("IRC") }
                 item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster, geceModu) { girisCikisGoster = it } }
                 item { AyarAnahtar("Zaman damgası göster", saatGoster, geceModu) { saatGoster = it } }
-                item { AyarBaslik("Ayarlar") }
+                }
+                if (ayarKategori == "gorunum") {
+                item { AyarBaslik("Görünüm") }
+                item { Text("Renk teması", fontSize = 17.sp,
+                    color = if (geceModu) Color.White else Color.Black,
+                    modifier = Modifier.padding(vertical = 8.dp)) }
+                item { Text("Uygulama ikonu", fontSize = 17.sp,
+                    color = if (geceModu) Color.White else Color.Black,
+                    modifier = Modifier.padding(vertical = 8.dp)) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 6.dp)) {
+                        listOf("GunduzSimgesi" to "💬", "SimgeYildiz" to "⭐",
+                            "SimgeKalp" to "❤️", "SimgeResim" to "🖼️",
+                            "SimgeMesaj" to "✉️").forEach { (simge, emoji) ->
+                            Text(emoji, fontSize = 30.sp,
+                                modifier = Modifier.clickable {
+                                    val pm3 = context.packageManager
+                                    listOf("GunduzSimgesi", "SimgeYildiz", "SimgeKalp",
+                                        "SimgeResim", "SimgeMesaj").forEach { ad ->
+                                        pm3.setComponentEnabledSetting(
+                                            ComponentName(context, "com.example.ircstemci.$ad"),
+                                            if (ad == simge)
+                                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                            PackageManager.DONT_KILL_APP)
+                                    }
+                                }.padding(6.dp))
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 6.dp)) {
+                        listOf(0xFF1479A8, 0xFF2E7D32, 0xFF6A1B9A, 0xFFC62828,
+                            0xFFEF6C00, 0xFF00838F, 0xFF283593, 0xFF4E342E).forEach { kod ->
+                            Box(modifier = Modifier.size(38.dp).background(Color(kod))
+                                .clickable {
+                                    temaRengi = Color(kod)
+                                    prefs.edit().putLong("temaRengi", kod).apply()
+                                })
+                        }
+                    }
+                }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
@@ -578,6 +710,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         TextButton(onClick = { if (yaziBoyutu < 22) yaziBoyutu++ }) { Text("A+") }
                     }
                 }
+                }
+                if (ayarKategori == "gizlilik2") {
                 item { AyarBaslik("Bildirimler") }
                 item { AyarAnahtar("Bildirimler açık", bildirimlerAcik, geceModu) {
                     bildirimlerAcik = it
@@ -588,6 +722,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 } }
                 item { AyarAnahtar("Titreşim", titresim, geceModu) { titresim = it } }
+                }
+                if (ayarKategori == "irc") {
                 item { AyarBaslik("Ağ") }
                 item { Text("Otomatik yeniden bağlanma açık", fontSize = 17.sp,
                     color = if (geceModu) Color.White else Color.Black,
@@ -595,6 +731,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarBaslik("Dosya transferi") }
                 item { Text("Henüz desteklenmiyor", fontSize = 17.sp, color = Color.Gray,
                     modifier = Modifier.padding(vertical = 10.dp)) }
+                }
             }
         }
         return
@@ -623,7 +760,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     if (girisEkrani) {
         Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)
+                modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -648,7 +785,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             PackageManager.DONT_KILL_APP)
                     }.padding(horizontal = 10.dp))
                 Text("⚙", color = Color.White, fontSize = 24.sp,
-                    modifier = Modifier.clickable { ayarlarAcik = true }.padding(horizontal = 6.dp))
+                    modifier = Modifier.clickable { ayarKategori = "secim"; ayarlarAcik = true }.padding(horizontal = 6.dp))
             }
             Spacer(modifier = Modifier.height(36.dp))
             Image(painter = painterResource(R.drawable.ic_dostyeri),
@@ -656,12 +793,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.height(150.dp))
             Spacer(modifier = Modifier.height(16.dp))
             Row {
-                Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
-                Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = Mavi)
+                Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = if (geceModu) Color.White else Color.Black)
+                Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = temaRengi)
             }
             Spacer(modifier = Modifier.height(40.dp))
             OutlinedTextField(value = nick, onValueChange = { nick = it },
-                label = { Text("Takma İsim") }, singleLine = true,
+                label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = if (geceModu) Color.White else Color.Black,
+                    unfocusedTextColor = if (geceModu) Color.White else Color.Black,
+                    cursorColor = if (geceModu) Color.White else Color.Black,
+                    focusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White,
+                    unfocusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
             Spacer(modifier = Modifier.height(16.dp))
             Button(
@@ -699,15 +842,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
-            Text(durum, style = MaterialTheme.typography.bodyMedium)
+            Text(durum, style = MaterialTheme.typography.bodyMedium, color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
             Spacer(modifier = Modifier.height(24.dp))
-            Text("Farklı bir sunucuya bağlan", fontSize = 17.sp, color = Mavi,
+            Text("Farklı bir sunucuya bağlan", fontSize = 17.sp, color = temaRengi,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { girilenSunucu = ""; sunucuDialog = true }
                     .padding(vertical = 8.dp))
             if (!sunucuAdres.contains("dostyeri", true)) {
                 Text("Seçilen sunucu: $sunucuAdres", fontSize = 15.sp, color = Color.Gray)
-                Text("DostYeri.Org'a dön", fontSize = 15.sp, color = Mavi,
+                Text("DostYeri.Org'a dön", fontSize = 15.sp, color = temaRengi,
                     modifier = Modifier.clickable { sunucuAdres = DostYeriVarsayilan.HOST }
                         .padding(vertical = 4.dp))
             }
@@ -724,7 +867,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     "DostYeri.Org sohbet sunucusuna DostyeriRC ile bağlanın!\n" +
                     "Radyomuz: DostFM - dinle.dostfm.org\n" +
                     "Reklam ve duyurularınız için: #Sohbet kanalına bekleriz.",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (geceModu) Color.White else Color.Black
                 )
             }
         }
@@ -734,7 +878,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White)) {
         // Üst bar
         Row(
-            modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)
+            modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)
                 .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -771,7 +915,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         client.baglantiyiKes(); girisEkrani = true; menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Ayarlar") }, onClick = {
-                        ayarlarAcik = true; menuAcik = false
+                        ayarKategori = "secim"; ayarlarAcik = true; menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Hakkında...") }, onClick = {
                         hakkindaAcik = true; menuAcik = false
@@ -785,7 +929,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         }
         // Kanal sekmeleri
-        LazyRow(modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
             items(pencereler) { pencere ->
                 Column(
                     modifier = Modifier.clickable { aktifPencere = pencere }
@@ -808,9 +952,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         }
         if (globalBanner != null) {
             val gecis2 = rememberInfiniteTransition(label = "kayanGlobal")
+            val globalUzunluk = (globalBanner ?: "").length
             val kayma2 by gecis2.animateFloat(
-                initialValue = 1200f, targetValue = -1200f,
-                animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
+                initialValue = 1200f, targetValue = -(globalUzunluk * 30f + 200f),
+                animationSpec = infiniteRepeatable(
+                    tween((globalUzunluk * 160).coerceIn(8000, 40000), easing = LinearEasing),
+                    RepeatMode.Restart),
                 label = "kaymaGlobal"
             )
             Box(modifier = Modifier.fillMaxWidth().height(30.dp)
