@@ -18,6 +18,9 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.ssl.SSLSocketFactory
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object DostYeriVarsayilan {
     const val SUNUCU_ADI = "DostYeri.Org"
@@ -41,6 +44,9 @@ class IrcClient(private val scope: CoroutineScope) {
 
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
+
+    private val _pingMs = MutableStateFlow<Long?>(null)
+    val pingMs: StateFlow<Long?> = _pingMs.asStateFlow()
 
     private var aktifNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
     private var socket: Socket? = null
@@ -90,6 +96,12 @@ class IrcClient(private val scope: CoroutineScope) {
 
                 if (ilkKanal.isNotBlank()) {
                     kanalaKatil(ilkKanal)
+                }
+                scope.launch(Dispatchers.IO) {
+                    while (yeniSocket.isConnected && !yeniSocket.isClosed) {
+                        hamGonder("PING :${System.currentTimeMillis()}")
+                        kotlinx.coroutines.delay(30_000)
+                    }
                 }
 
                 while (yeniSocket.isConnected && !yeniSocket.isClosed) {
@@ -180,6 +192,31 @@ class IrcClient(private val scope: CoroutineScope) {
             return
         }
 
+        if (satir.contains(" PONG ")) {
+            val damga = satir.substringAfterLast(":").toLongOrNull()
+            if (damga != null) _pingMs.value = System.currentTimeMillis() - damga
+            return
+        }
+        if (satir.startsWith(":") && satir.contains(" NOTICE ")) {
+            val gonderen = satir.substring(1).substringBefore("!")
+            val kalan = satir.substringAfter(" NOTICE ")
+            val hedef = kalan.substringBefore(" ")
+            val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
+            val pencere = if (hedef.startsWith("#")) hedef else "Sunucu"
+            mesajEkle(pencere, "-$gonderen- $metin")
+            return
+        }
+        if (satir.startsWith(":") && satir.contains(" MODE ")) {
+            val gonderen = satir.substring(1).substringBefore("!")
+            val kalan = satir.substringAfter(" MODE ")
+            val hedef = kalan.substringBefore(" ")
+            val degisiklik = kalan.substringAfter(" ", missingDelimiterValue = "")
+            if (hedef.startsWith("#")) {
+                mesajEkle(hedef, "** $gonderen, $degisiklik modunu ayarladı")
+                scope.launch(Dispatchers.IO) { hamGonder("NAMES $hedef") }
+            }
+            return
+        }
         val privmsgIndex = satir.indexOf(" PRIVMSG ")
         if (satir.startsWith(":") && privmsgIndex != -1) {
             val gonderen = satir.substring(1, privmsgIndex).substringBefore("!")
@@ -189,7 +226,7 @@ class IrcClient(private val scope: CoroutineScope) {
 
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
             pencereEkle(pencere)
-            mesajEkle(pencere, "<$gonderen> $metin")
+            mesajEkle(pencere, "($gonderen) $metin")
             return
         }
 
@@ -249,7 +286,7 @@ class IrcClient(private val scope: CoroutineScope) {
 
         scope.launch(Dispatchers.IO) {
             hamGonder("PRIVMSG $pencere :$metin")
-            mesajEkle(pencere, "<$aktifNick> $metin")
+            mesajEkle(pencere, "($aktifNick) $metin")
         }
     }
 
@@ -284,7 +321,7 @@ class IrcClient(private val scope: CoroutineScope) {
                         pencereEkle(hedef)
                         if (mesaj.isNotBlank()) {
                             hamGonder("PRIVMSG $hedef :$mesaj")
-                            mesajEkle(hedef, "<$aktifNick> $mesaj")
+                            mesajEkle(hedef, "($aktifNick) $mesaj")
                         }
                     }
                 }
@@ -326,6 +363,13 @@ class IrcClient(private val scope: CoroutineScope) {
         }
     }
 
+    fun cikisYap() {
+        scope.launch(Dispatchers.IO) {
+            hamGonder("QUIT :DostyeriRC")
+            baglantiyiKes()
+        }
+    }
+
     fun baglantiyiKes() {
         okumaJob?.cancel()
         okumaJob = null
@@ -350,10 +394,12 @@ class IrcClient(private val scope: CoroutineScope) {
     }
 
     private fun mesajEkle(pencere: String, satir: String) {
+        val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
+        val damgali = "[$saat] $satir"
         scope.launch(Dispatchers.Main) {
             pencereEkle(pencere)
             val mevcut = _pencereMesajlari.value[pencere].orEmpty()
-            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to (mevcut + satir))
+            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to (mevcut + damgali))
         }
     }
 
