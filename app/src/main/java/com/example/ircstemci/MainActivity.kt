@@ -353,6 +353,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val sonOzel by client.sonOzelMesaj.collectAsState()
     val sethSayac by client.sethOnline.collectAsState()
     var sethBanner by remember { mutableStateOf(false) }
+    val globalMesaj by client.globalMesaj.collectAsState()
+    var globalBanner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(globalMesaj) {
+        val gm = globalMesaj
+        if (gm != null) {
+            globalBanner = gm.second
+            kotlinx.coroutines.delay(20_000)
+            globalBanner = null
+        }
+    }
     LaunchedEffect(sethSayac) {
         if (sethSayac > 0) {
             sethBanner = true
@@ -778,6 +788,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
                         .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
                 }
+            }
+        }
+        if (globalBanner != null) {
+            val gecis2 = rememberInfiniteTransition(label = "kayanGlobal")
+            val kayma2 by gecis2.animateFloat(
+                initialValue = 1200f, targetValue = -1200f,
+                animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
+                label = "kaymaGlobal"
+            )
+            Box(modifier = Modifier.fillMaxWidth().height(30.dp)
+                .background(Color(0xFF1A237E)),
+                contentAlignment = Alignment.CenterStart) {
+                Text("📢 " + renkliMetin(globalBanner ?: "").text,
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.offset { IntOffset(kayma2.toInt(), 0) })
             }
         }
         if (sethBanner) {
