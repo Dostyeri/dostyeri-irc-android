@@ -284,8 +284,10 @@ class IrcClient(private val scope: CoroutineScope) {
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
             if (pencere == gonderen) {
                 _sonOzelMesaj.value = gonderen to metin
-                _pencereler.value.filter { it != pencere }.forEach {
-                    mesajEkle(it, "** $gonderen kullanıcısından yeni özel mesaj ('Pencereler' alt menüsünden erişilebilir)")
+                if (!_okunmamis.value.contains(pencere)) {
+                    _pencereler.value.filter { it != pencere }.forEach {
+                        mesajEkle(it, "** $gonderen'den yeni özel mesaj")
+                    }
                 }
             } else if (metin.contains(aktifNick, ignoreCase = true) &&
                 !gonderen.equals(aktifNick, ignoreCase = true)) {
