@@ -434,6 +434,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         if (satir.startsWith(":") && satir.contains(" QUIT")) {
             val nick = satir.substring(1).substringBefore("!")
             val sebep = satir.substringAfter(" :", missingDelimiterValue = "")
+                .replace(Regex("\u0003\d{0,2}(,\d{0,2})?"), "")
+                .replace(Regex("[\u0002\u001D\u001F\u000F]"), "")
+                .replace(Regex("\s+"), " ").trim()
             _pencereler.value.filter { it.startsWith("#") }.forEach { kanal ->
                 if (_kanalKullanicilari.value[kanal].orEmpty().any { temizNick(it).equals(nick, true) }) {
                     mesajEkle(kanal, "** $nick çıktı ($sebep)")
