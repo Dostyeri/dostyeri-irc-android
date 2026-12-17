@@ -77,6 +77,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var writer: BufferedWriter? = null
     private var okumaJob: Job? = null
     @Volatile private var bagliKal = false
+    @Volatile private var baglantiNesli = 0
     private var sonHost = DostYeriVarsayilan.HOST
     private var sonPort = DostYeriVarsayilan.PORT_TCP
     private var sonKanal = DostYeriVarsayilan.VARSAYILAN_KANAL
@@ -97,7 +98,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         sethBildirildi = false
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
-        baglantiyiKes(yenidenBaglan = false)
+        baglantiNesli++
+        val buNesil = baglantiNesli
+        try { socket?.close() } catch (_: Exception) { }
         bagliKal = true
         aktifNick = nick.trim().ifBlank { DostYeriVarsayilan.VARSAYILAN_NICK }
         val hedefHost = host.trim().ifBlank { DostYeriVarsayilan.HOST }
@@ -170,6 +173,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             } catch (e: Exception) {
                 mesajEkle("Sunucu", "*** Bağlantı hatası: ${e.localizedMessage ?: e.message}")
             } finally {
+                if (buNesil != baglantiNesli) return@launch
                 bagliMi = false
                 _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
