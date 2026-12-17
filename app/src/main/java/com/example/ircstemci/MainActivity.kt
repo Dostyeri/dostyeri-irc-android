@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
@@ -398,7 +399,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         val gm = globalMesaj
         if (gm != null) {
             globalBanner = gm.second
-            kotlinx.coroutines.delay(45_000)
+            kotlinx.coroutines.delay(90_000)
             globalBanner = null
         }
     }
@@ -989,7 +990,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("📢 " + renkliMetin(globalBanner ?: "").text,
                     color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     maxLines = 1, softWrap = false,
-                    modifier = Modifier.offset { IntOffset(kayma2.toInt(), 0) })
+                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma2.toInt(), 0) })
             }
         }
         if (sethBanner) {
@@ -1005,7 +1006,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("★ DostyeriRC Yapımcısı Seth Online ★",
                     color = Color.Yellow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     maxLines = 1, softWrap = false,
-                    modifier = Modifier.offset { IntOffset(kayma.toInt(), 0) })
+                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma.toInt(), 0) })
             }
         }
         // Mesajlar + kullanıcılar
