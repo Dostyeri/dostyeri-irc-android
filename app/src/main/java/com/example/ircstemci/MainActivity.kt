@@ -230,10 +230,10 @@ fun AyarAlan(etiket: String, deger: String, degisti: (String) -> Unit) {
 }
 
 @Composable
-fun AyarAnahtar(etiket: String, deger: Boolean, degisti: (Boolean) -> Unit) {
+fun AyarAnahtar(etiket: String, deger: Boolean, gece: Boolean = false, degisti: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Text(etiket, modifier = Modifier.weight(1f), fontSize = 17.sp)
+        Text(etiket, modifier = Modifier.weight(1f), fontSize = 17.sp, color = if (gece) Color.White else Color.Black)
         Switch(checked = deger, onCheckedChange = degisti)
     }
 }
@@ -275,6 +275,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var otoKanallar by remember { mutableStateOf(prefs.getString("kanallar", "#Sohbet")!!) }
     var sslKullan by remember { mutableStateOf(prefs.getBoolean("ssl", false)) }
     var titresim by remember { mutableStateOf(true) }
+    var bildirimlerAcik by remember { mutableStateOf(prefs.getBoolean("bildirimler", true)) }
     var girisCikisGoster by remember { mutableStateOf(true) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
     var yazilanMesaj by remember { mutableStateOf("") }
@@ -377,9 +378,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             sethBanner = false
         }
     }
-    LaunchedEffect(sonOzel, geceModu) {
+    LaunchedEffect(sonOzel, geceModu, bildirimlerAcik) {
         val mesaj = sonOzel
-        if (mesaj != null && !geceModu) {
+        if (mesaj != null && !geceModu && bildirimlerAcik) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(
@@ -534,7 +535,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarAlan("Adres", sunucuAdres) { sunucuAdres = it } }
                 item { AyarAlan("Port", sunucuPort) { sunucuPort = it.filter { c -> c.isDigit() } } }
                 item { AyarAlan("Şifre (sunucu)", sunucuSifre) { sunucuSifre = it } }
-                item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan) { sslKullan = it } }
+                item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan, geceModu) { sslKullan = it } }
                 item { AyarBaslik("Kimlik doğrulama") }
                 item { AyarAlan("NickServ şifresi", nickServSifre) { nickServSifre = it } }
                 item { AyarAlan("Oper şifresi", operSifre) { operSifre = it } }
@@ -542,8 +543,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarBaslik("Kanallar") }
                 item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar) { otoKanallar = it } }
                 item { AyarBaslik("IRC") }
-                item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster) { girisCikisGoster = it } }
-                item { AyarAnahtar("Zaman damgası göster", saatGoster) { saatGoster = it } }
+                item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster, geceModu) { girisCikisGoster = it } }
+                item { AyarAnahtar("Zaman damgası göster", saatGoster, geceModu) { saatGoster = it } }
                 item { AyarBaslik("Ayarlar") }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -567,7 +568,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         })
                     }
                 }
-                item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik) { kullanicilarAcik = it } }
+                item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik, geceModu) { kullanicilarAcik = it } }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
@@ -578,7 +579,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 }
                 item { AyarBaslik("Bildirimler") }
-                item { AyarAnahtar("Titreşim", titresim) { titresim = it } }
+                item { AyarAnahtar("Bildirimler açık", bildirimlerAcik, geceModu) {
+                    bildirimlerAcik = it
+                    prefs.edit().putBoolean("bildirimler", it).apply()
+                    if (!it) {
+                        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.cancelAll()
+                    }
+                } }
+                item { AyarAnahtar("Titreşim", titresim, geceModu) { titresim = it } }
                 item { AyarBaslik("Ağ") }
                 item { Text("Otomatik yeniden bağlanma açık", fontSize = 17.sp,
                     color = if (geceModu) Color.White else Color.Black,
