@@ -712,6 +712,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     DropdownMenuItem(text = { Text(if (radyoCaliyor) "Radyo Kapat" else "Radyo Aç") }, onClick = {
                         if (radyoCaliyor) radyoKapat() else radyoAc(); menuAcik = false
                     })
+                    if (radyoCaliyor) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text("🔊 Radyo sesi", fontSize = 14.sp)
+                            Slider(value = radyoSes, onValueChange = {
+                                radyoSes = it
+                                try { radyoPlayer?.setVolume(it, it) } catch (_: Exception) { }
+                            }, modifier = Modifier.width(200.dp))
+                        }
+                    }
                     DropdownMenuItem(text = { Text("Kullanıcılar") }, onClick = {
                         kullanicilarAcik = !kullanicilarAcik; menuAcik = false
                     })
@@ -773,15 +782,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     modifier = Modifier.offset { IntOffset(kayma.toInt(), 0) })
             }
         }
-        if (radyoCaliyor) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("🔊 Radyo", fontSize = 14.sp)
-                Slider(value = radyoSes, onValueChange = {
-                    radyoSes = it
-                    try { radyoPlayer?.setVolume(it, it) } catch (_: Exception) { }
-                }, modifier = Modifier.weight(1f))
-            }
         }
         // Mesajlar + kullanıcılar
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
