@@ -193,6 +193,11 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
                 }
                 withStyle(SpanStyle(color = renk)) { append(renkliMetin(govde)) }
             }
+            govde.startsWith("* ") -> {
+                withStyle(SpanStyle(color = Color(0xFF6A5ACD), fontStyle = FontStyle.Italic)) {
+                    append(renkliMetin(govde))
+                }
+            }
             govde.startsWith("(") && govde.contains(") ") -> {
                 val nick = govde.substring(1, govde.indexOf(") "))
                 val renk = nickRenkleri[kotlin.math.abs(nick.lowercase().hashCode()) % nickRenkleri.size]
