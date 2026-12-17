@@ -336,7 +336,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     _vurgulu.value = _vurgulu.value + pencere
                 }
             }
-            mesajEkle(pencere, "($gonderen) $metin")
+            if (metin.startsWith("\u0001ACTION ") && metin.endsWith("\u0001")) {
+                mesajEkle(pencere, "* $gonderen " + metin.removePrefix("\u0001ACTION ").removeSuffix("\u0001"))
+            } else if (metin.startsWith("\u0001")) {
+                // diger CTCP isteklerini gosterme
+            } else {
+                mesajEkle(pencere, "($gonderen) $metin")
+            }
             return
         }
 
@@ -471,6 +477,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
         scope.launch(Dispatchers.IO) {
             when (komut) {
+                "me", "ame" -> if (arg.isNotBlank() && aktifPencere != "Sunucu") {
+                    hamGonder("PRIVMSG $aktifPencere :\u0001ACTION $arg\u0001")
+                    mesajEkle(aktifPencere, "* $aktifNick $arg")
+                }
                 "join", "j" -> if (arg.isNotBlank()) kanalaKatil(arg)
                 "nick" -> if (arg.isNotBlank()) {
                     aktifNick = arg
