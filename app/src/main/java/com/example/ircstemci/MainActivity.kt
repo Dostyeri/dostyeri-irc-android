@@ -1038,7 +1038,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 0.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("A", fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 color = if (geceModu) Color.White else Color.DarkGray,
