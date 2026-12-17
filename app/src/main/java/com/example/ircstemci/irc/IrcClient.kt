@@ -291,7 +291,7 @@ class IrcClient(private val scope: CoroutineScope) {
             val kanal = satir.substringAfter(" JOIN ").substringBefore(" ").removePrefix(":").trim()
             if (kanal.isNotBlank()) {
                 pencereEkle(kanal)
-                mesajEkle(kanal, "*** $nick kanala katıldı ($kanal)")
+                mesajEkle(kanal, "** $nick $kanal kanalına katıldı")
                 if (!sethBildirildi && nick.equals("Seth", true)) {
                     sethBildirildi = true
                     _sethOnline.value++
@@ -306,12 +306,53 @@ class IrcClient(private val scope: CoroutineScope) {
             val nick = satir.substring(1).substringBefore("!")
             val kanal = satir.substringAfter(" PART ").substringBefore(" ").trim()
             if (kanal.isNotBlank()) {
-                mesajEkle(kanal, "*** $nick kanaldan ayrıldı")
+                mesajEkle(kanal, "** $nick $kanal kanalından ayrıldı")
                 kullaniciCikar(kanal, nick)
             }
             return
         }
 
+        if (satir.startsWith(":") && satir.contains(" QUIT")) {
+            val nick = satir.substring(1).substringBefore("!")
+            val sebep = satir.substringAfter(" :", missingDelimiterValue = "")
+            _pencereler.value.filter { it.startsWith("#") }.forEach { kanal ->
+                if (_kanalKullanicilari.value[kanal].orEmpty().any { temizNick(it).equals(nick, true) }) {
+                    mesajEkle(kanal, "** $nick çıktı ($sebep)")
+                }
+                kullaniciCikar(kanal, nick)
+            }
+            return
+        }
+        // Sayısal cevaplar (whois vb.) statüde ** ile
+        val sayisal = Regex("^:\\S+ (\\d{3}) \\S+ ?(.*)$").find(satir)
+        if (sayisal != null) {
+            val kod = sayisal.groupValues[1]
+            val kalan = sayisal.groupValues[2].removePrefix(":")
+            when (kod) {
+                "311" -> {
+                    val parca = kalan.split(" ")
+                    if (parca.size >= 4) mesajEkle("Sunucu", "** [Whois ${parca[0]} (${parca[1]}@${parca[2]})")
+                }
+                "312" -> mesajEkle("Sunucu", "** on ${kalan.substringAfter(" ").removePrefix(":")}")
+                "317" -> {
+                    val parca = kalan.split(" ")
+                    if (parca.size >= 3) mesajEkle("Sunucu", "** Idle: ${parca[1]} sn, signon: ${parca[2]}")
+                }
+                "319" -> mesajEkle("Sunucu", "** Channels: ${kalan.substringAfter(" :")}")
+                "318" -> mesajEkle("Sunucu", "** /Whois ${kalan.substringBefore(" ")}]")
+                "330", "671", "378", "379", "338", "307", "313", "301" ->
+                    mesajEkle("Sunucu", "** ${kalan.substringAfter(" ", kalan)}")
+                "332" -> {
+                    val kanal = kalan.substringBefore(" :").substringAfterLast(" ")
+                    mesajEkle(kanal, "** Konu: ${kalan.substringAfter(" :")}")
+                }
+                "001", "002", "003", "004", "005", "251", "252", "253", "254", "255",
+                "265", "266", "375", "372", "376", "353", "366" ->
+                    mesajEkle("Sunucu", "** ${kalan.substringAfter(" :", kalan)}")
+                else -> mesajEkle("Sunucu", "** $kalan")
+            }
+            return
+        }
         mesajEkle("Sunucu", satir)
     }
 
