@@ -235,17 +235,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val vurgulu by client.vurgulu.collectAsState()
 
     var girisEkrani by remember { mutableStateOf(true) }
-    var nick by remember { mutableStateOf(DostYeriVarsayilan.VARSAYILAN_NICK) }
-    var sunucuAdres by remember { mutableStateOf(DostYeriVarsayilan.HOST) }
-    var sunucuPort by remember { mutableStateOf("6667") }
-    var sunucuSifre by remember { mutableStateOf("") }
-    var nickServSifre by remember { mutableStateOf("") }
-    var operSifre by remember { mutableStateOf("") }
+    val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
+    var nick by remember { mutableStateOf(prefs.getString("nick", DostYeriVarsayilan.VARSAYILAN_NICK)!!) }
+    var sunucuAdres by remember { mutableStateOf(prefs.getString("adres", DostYeriVarsayilan.HOST)!!) }
+    var sunucuPort by remember { mutableStateOf(prefs.getString("port", "6667")!!) }
+    var sunucuSifre by remember { mutableStateOf(prefs.getString("sunucuSifre", "")!!) }
+    var nickServSifre by remember { mutableStateOf(prefs.getString("nickServSifre", "")!!) }
+    var operSifre by remember { mutableStateOf(prefs.getString("operSifre", "")!!) }
     var radyoCaliyor by remember { mutableStateOf(false) }
     var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var ozelKomutlar by remember { mutableStateOf("") }
-    var otoKanallar by remember { mutableStateOf("#Sohbet") }
-    var sslKullan by remember { mutableStateOf(false) }
+    var ozelKomutlar by remember { mutableStateOf(prefs.getString("komutlar", "")!!) }
+    var otoKanallar by remember { mutableStateOf(prefs.getString("kanallar", "#Sohbet")!!) }
+    var sslKullan by remember { mutableStateOf(prefs.getBoolean("ssl", false)) }
     var titresim by remember { mutableStateOf(true) }
     var girisCikisGoster by remember { mutableStateOf(true) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
@@ -258,13 +259,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var hakkindaAcik by remember { mutableStateOf(false) }
     var ayarlarAcik by remember { mutableStateOf(false) }
     var saatGoster by remember { mutableStateOf(true) }
-    val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(nick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
+        ozelKomutlar, otoKanallar, sslKullan) {
+        prefs.edit()
+            .putString("nick", nick).putString("adres", sunucuAdres)
+            .putString("port", sunucuPort).putString("sunucuSifre", sunucuSifre)
+            .putString("nickServSifre", nickServSifre).putString("operSifre", operSifre)
+            .putString("komutlar", ozelKomutlar).putString("kanallar", otoKanallar)
+            .putBoolean("ssl", sslKullan).apply()
+    }
 
     fun radyoAc() {
         if (radyoCaliyor) return
@@ -343,8 +353,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             try { nm.notify(mesaj.first.hashCode(), bildirim) } catch (_: SecurityException) { }
         }
     }
-    LaunchedEffect(geceModu) {
-        if (geceModu) {
+    LaunchedEffect(geceModu, durum) {
+        if (geceModu || durum.contains("Bağlı")) {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             val kilit = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DostyeriRC:gece")
             kilit.acquire(12 * 60 * 60 * 1000L)
