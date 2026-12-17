@@ -65,6 +65,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private val _sethOnline = MutableStateFlow(0)
     val sethOnline: StateFlow<Int> = _sethOnline.asStateFlow()
     private val _globalMesaj = MutableStateFlow<Pair<Int, String>?>(null)
+    private val _nickSifreIstegi = MutableStateFlow(0)
+    val nickSifreIstegi: StateFlow<Int> = _nickSifreIstegi.asStateFlow()
     val globalMesaj: StateFlow<Pair<Int, String>?> = _globalMesaj.asStateFlow()
     private var globalSayac = 0
     private val sonNamesZamani = mutableMapOf<String, Long>()
@@ -300,6 +302,14 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val temizHedef = hedef.trimStart('+', '@', '%')
             val pencere = if (temizHedef.startsWith("#")) temizHedef else "Sunucu"
             mesajEkle(pencere, "-$gonderen- $metin")
+            if (gonderen.equals("NickServ", true)) {
+                val kucuk = metin.lowercase()
+                if (kucuk.contains("identify") || kucuk.contains("kayıtlı") ||
+                    kucuk.contains("kayitli") || kucuk.contains("registered") ||
+                    kucuk.contains("şifrenizi") || kucuk.contains("sifrenizi")) {
+                    _nickSifreIstegi.value++
+                }
+            }
             if (gonderen.equals("Global", true)) {
                 globalSayac++
                 _globalMesaj.value = globalSayac to metin
@@ -483,6 +493,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             return
         }
         mesajEkle("Sunucu", satir)
+    }
+
+    fun nickSifresiGonder(sifre: String) {
+        scope.launch(Dispatchers.IO) { hamGonder("PRIVMSG NickServ :IDENTIFY $sifre") }
     }
 
     fun mesajVeyaKomutGonder(pencere: String, girdi: String) {
