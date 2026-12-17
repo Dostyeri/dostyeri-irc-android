@@ -104,10 +104,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     if (seciliKullanici != null) {
-        val hareketler = listOf("Whois", "PV", "Kick", "Op ver (+o)", "Voice ver (+v)")
+        val hareketler = listOf("Whois", "Kick", "Kick/ban", "Ping", "PV", "Op ver (+o)", "Halfop ver (+h)", "Voice ver (+v)", "Op al (-o)", "Halfop al (-h)", "Voice al (-v)")
         AlertDialog(
             onDismissRequest = { seciliKullanici = null },
-            title = { Text("Hareketler - $seciliKullanici") },
+            title = { Text("Hareketler") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     hareketler.forEach { hareket ->
@@ -140,6 +140,48 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
 
+
+    if (ayarlarAcik) {
+        Column(
+            modifier = modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(androidx.compose.ui.graphics.Color(0xFF1479A8))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("DostyeriRC", color = androidx.compose.ui.graphics.Color.White,
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(90.dp))
+            Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+            Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold,
+                color = androidx.compose.ui.graphics.Color(0xFF1479A8))
+            Spacer(modifier = Modifier.height(40.dp))
+            OutlinedTextField(
+                value = nick, onValueChange = { nick = it },
+                label = { Text("Takma İsim") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    if (nick.isNotBlank()) {
+                        aktifPencere = "Sunucu"
+                        client.baglan(nick = nick)
+                        ayarlarAcik = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+            ) { Text("Bağlan") }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(durum, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -147,7 +189,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = DostYeriVarsayilan.SUNUCU_ADI,
+            text = "DostyeriRC",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
