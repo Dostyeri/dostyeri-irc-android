@@ -49,9 +49,12 @@ class IrcClient(private val scope: CoroutineScope) {
     val okunmamis: StateFlow<Set<String>> = _okunmamis.asStateFlow()
     private val _vurgulu = MutableStateFlow<Set<String>>(emptySet())
     val vurgulu: StateFlow<Set<String>> = _vurgulu.asStateFlow()
+    private val _girisler = MutableStateFlow<Set<String>>(emptySet())
+    val girisler: StateFlow<Set<String>> = _girisler.asStateFlow()
     fun pencereOkundu(pencere: String) {
         _okunmamis.value = _okunmamis.value - pencere
         _vurgulu.value = _vurgulu.value - pencere
+        _girisler.value = _girisler.value - pencere
     }
 
     private val _sethOnline = MutableStateFlow(0)
@@ -276,6 +279,7 @@ class IrcClient(private val scope: CoroutineScope) {
             val degisiklik = kalan.substringAfter(" ", missingDelimiterValue = "")
             if (hedef.startsWith("#")) {
                 mesajEkle(hedef, "** $gonderen, $degisiklik modunu ayarladı")
+                _girisler.value = _girisler.value + hedef
                 scope.launch(Dispatchers.IO) { hamGonder("NAMES $hedef") }
             }
             return
@@ -339,6 +343,7 @@ class IrcClient(private val scope: CoroutineScope) {
             if (kanal.isNotBlank()) {
                 pencereEkle(kanal)
                 mesajEkle(kanal, "** $nick $kanal kanalına katıldı")
+                if (!nick.equals(aktifNick, true)) _girisler.value = _girisler.value + kanal
                 if (!sethBildirildi && nick.equals("Seth", true)) {
                     sethBildirildi = true
                     _sethOnline.value++
@@ -354,6 +359,7 @@ class IrcClient(private val scope: CoroutineScope) {
             val kanal = satir.substringAfter(" PART ").substringBefore(" ").trim()
             if (kanal.isNotBlank()) {
                 mesajEkle(kanal, "** $nick $kanal kanalından ayrıldı")
+                _girisler.value = _girisler.value + kanal
                 kullaniciCikar(kanal, nick)
             }
             return
