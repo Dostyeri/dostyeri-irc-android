@@ -530,11 +530,10 @@ class IrcClient(private val scope: CoroutineScope) {
     private fun mesajEkle(pencere: String, satir: String) {
         val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
         val damgali = "[$saat] $satir"
-        scope.launch(Dispatchers.Main) {
-            pencereEkle(pencere)
-            val mevcut = _pencereMesajlari.value[pencere].orEmpty()
-            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to (mevcut + damgali))
-        }
+        pencereEkle(pencere)
+        val mevcut = _pencereMesajlari.value[pencere].orEmpty()
+        _pencereMesajlari.value =
+            _pencereMesajlari.value + (pencere to (mevcut + damgali).takeLast(400))
     }
 
     private fun kullaniciEkle(kanal: String, nick: String) {
