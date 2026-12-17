@@ -203,6 +203,17 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
+    fun pencereKapat(pencereHam: String) {
+        val pencere = kanonik(pencereHam.trim())
+        if (pencere == "Sunucu") return
+        scope.launch(Dispatchers.IO) {
+            if (pencere.startsWith("#") || pencere.startsWith("&")) hamGonder("PART $pencere")
+        }
+        _pencereler.value = _pencereler.value.filterNot { it.equals(pencere, true) }
+        _pencereMesajlari.value = _pencereMesajlari.value - pencere
+        _kanalKullanicilari.value = _kanalKullanicilari.value - pencere
+    }
+
     fun ozelPencereAc(kullaniciAdi: String) {
         val temizNick = kullaniciAdi.trim().removePrefix("~").removePrefix("&")
             .removePrefix("@").removePrefix("%").removePrefix("+")
@@ -348,8 +359,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
         if (satir.contains(" 353 ")) {
             // :sunucu 353 nick = #kanal :~kurucu &yonetici @op %halfop +voice uye
-            val kanal = satir.substringAfter(" 353 ").split(" ")
-                .firstOrNull { it.startsWith("#") || it.startsWith("&") } ?: ""
+            val kanal = kanonik(satir.substringAfter(" 353 ").split(" ")
+                .firstOrNull { it.startsWith("#") || it.startsWith("&") } ?: "")
             val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
             if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
                 val yeniUyeler = uyelerStr.split(" ").filter { it.isNotBlank() }
@@ -502,6 +513,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     mesajEkle(aktifPencere, "* $aktifNick $arg")
                 }
                 "join", "j" -> if (arg.isNotBlank()) kanalaKatil(arg)
+                "part", "close", "kapat" -> pencereKapat(if (arg.isNotBlank()) arg.substringBefore(" ") else aktifPencere)
                 "nick" -> if (arg.isNotBlank()) {
                     aktifNick = arg
                     hamGonder("NICK $arg")
@@ -605,18 +617,24 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         socket = null
     }
 
-    private fun pencereEkle(pencere: String) {
+    private fun kanonik(pencere: String): String =
+        _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
+
+    private fun pencereEkle(pencereHam: String) {
+        val pencere = kanonik(pencereHam)
         scope.launch(Dispatchers.Main) {
-            if (!_pencereler.value.contains(pencere)) {
-                _pencereler.value = _pencereler.value + pencere
+            val p2 = _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
+            if (!_pencereler.value.contains(p2)) {
+                _pencereler.value = _pencereler.value + p2
             }
-            if (!_pencereMesajlari.value.containsKey(pencere)) {
-                _pencereMesajlari.value = _pencereMesajlari.value + (pencere to emptyList())
+            if (!_pencereMesajlari.value.containsKey(p2)) {
+                _pencereMesajlari.value = _pencereMesajlari.value + (p2 to emptyList())
             }
         }
     }
 
-    private fun mesajEkle(pencere: String, satir: String) {
+    private fun mesajEkle(pencereHam: String, satir: String) {
+        val pencere = kanonik(pencereHam)
         val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
         val damgali = "[$saat] $satir"
         pencereEkle(pencere)
