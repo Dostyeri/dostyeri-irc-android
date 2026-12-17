@@ -90,6 +90,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            try {
+                val tv = android.widget.TextView(this)
+                tv.text = "HATA: " + e.stackTraceToString()
+                tv.setPadding(32, 32, 32, 32)
+                runOnUiThread { setContentView(tv) }
+                Thread.sleep(60000)
+            } catch (_: Exception) { }
+        }
         setContent {
             MaterialTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -652,6 +661,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             Text(emoji, fontSize = 30.sp,
                                 modifier = Modifier.clickable {
                                     val pm3 = context.packageManager
+                                    try {
                                     listOf("GunduzSimgesi", "SimgeYildiz", "SimgeKalp",
                                         "SimgeResim", "SimgeMesaj").forEach { ad ->
                                         pm3.setComponentEnabledSetting(
@@ -661,6 +671,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                             else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                                             PackageManager.DONT_KILL_APP)
                                     }
+                                    } catch (_: Exception) { }
                                 }.padding(6.dp))
                         }
                     }
