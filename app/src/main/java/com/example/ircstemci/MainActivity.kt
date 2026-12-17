@@ -321,6 +321,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
+    var emojiAcik by remember { mutableStateOf(false) }
+    var hazirAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
     var tabOnEk by remember { mutableStateOf("") }
@@ -1044,6 +1046,67 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("A", fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                color = if (geceModu) Color.White else Color.DarkGray,
+                modifier = Modifier.clickable { paletAcik = true }.padding(6.dp))
+            Text("😊", fontSize = 22.sp,
+                modifier = Modifier.clickable { emojiAcik = true }.padding(6.dp))
+            Text("⚡", fontSize = 22.sp,
+                modifier = Modifier.clickable { hazirAcik = true }.padding(6.dp))
+            Text("🔍", fontSize = 20.sp, modifier = Modifier.padding(6.dp))
+            Text("🎤", fontSize = 20.sp, modifier = Modifier.padding(6.dp))
+            Text("⇄", fontSize = 22.sp, color = if (geceModu) Color.White else Color.DarkGray,
+                modifier = Modifier.padding(6.dp))
+        }
+        if (emojiAcik) {
+            AlertDialog(onDismissRequest = { emojiAcik = false },
+                title = { Text("İfadeler") },
+                text = {
+                    LazyColumn {
+                        val emojiler = listOf("😀","😁","😂","😊","😍","😎","😢","😡","👍","👎","👏","🙏","❤️","💔","🔥","🎉","🌹","☕","🇹🇷","⭐","😴","🤔","😜","🥰","💯","🎵","⚽","🌙","☀️","🍀")
+                        items(emojiler.chunked(6)) { sira ->
+                            Row {
+                                sira.forEach { e ->
+                                    Text(e, fontSize = 28.sp, modifier = Modifier.clickable {
+                                        val yeni = yazilanMesaj.text + e
+                                        yazilanMesaj = TextFieldValue(yeni, TextRange(yeni.length))
+                                        emojiAcik = false
+                                    }.padding(6.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { emojiAcik = false }) { Text("KAPAT") } })
+        }
+        if (hazirAcik) {
+            AlertDialog(onDismissRequest = { hazirAcik = false },
+                title = { Text("⚡ Hazır Mesajlar") },
+                text = {
+                    LazyColumn {
+                        val hazirlar = listOf(
+                            "Günaydın herkese, güzel bir gün olsun!",
+                            "İyi akşamlar herkese!",
+                            "İyi geceler, keyifli sohbetler!",
+                            "Hoş geldin, sefalar getirdin :)",
+                            "Merhabalar, aranıza yeni katıldım :)",
+                            "Herkese kucak dolusu selamlar!",
+                            "Nasılsınız, keyifler nasıl?",
+                            "Ellerine sağlık, çok güzel olmuş!",
+                            "Teşekkür ederim :)")
+                        items(hazirlar) { h ->
+                            Text(h, fontSize = 16.sp, modifier = Modifier.fillMaxWidth()
+                                .clickable {
+                                    client.mesajVeyaKomutGonder(aktifPencere, h)
+                                    hazirAcik = false
+                                }.padding(vertical = 10.dp))
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { hazirAcik = false }) { Text("KAPAT") } })
         }
         // Mesaj girişi
         Row(
