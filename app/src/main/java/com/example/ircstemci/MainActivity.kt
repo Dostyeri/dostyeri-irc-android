@@ -849,10 +849,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@"))
                                 FontWeight.ExtraBold else FontWeight.Normal,
                             color = when {
-                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> Color(0xFF8B3A3A)
-                                uye.startsWith("%") -> Color(0xFF2F4F6F)
-                                uye.startsWith("+") -> Color(0xFF4E7A51)
-                                else -> Color.Black
+                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> if (geceModu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
+                                uye.startsWith("%") -> if (geceModu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
+                                uye.startsWith("+") -> if (geceModu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
+                                else -> if (geceModu) Color.White else Color.Black
                             },
                             modifier = Modifier.fillMaxWidth()
                                 .clickable { seciliKullanici = uye }
