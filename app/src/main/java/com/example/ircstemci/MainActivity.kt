@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -199,6 +200,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
+    var paletAcik by remember { mutableStateOf(false) }
+    var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
+    var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(pencereler) {
         if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
@@ -312,6 +316,43 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             title = { Text("DostyeriRC") },
             text = { Text("DostYeri.Org sohbet uygulaması\nirc.dostyeri.org") },
             confirmButton = { TextButton(onClick = { hakkindaAcik = false }) { Text("Kapat") } }
+        )
+    }
+
+    if (paletAcik) {
+        AlertDialog(
+            onDismissRequest = { paletAcik = false },
+            title = { Text("Metin düzenle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Önplan rengi")
+                    mircRenkleri.chunked(8).forEach { satirRenkler ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            satirRenkler.forEach { renk ->
+                                val kod = mircRenkleri.indexOf(renk)
+                                Box(modifier = Modifier.size(34.dp)
+                                    .background(renk)
+                                    .clickable { seciliOnRenk = kod })
+                            }
+                        }
+                    }
+                    Text("Arkaplan rengi")
+                    mircRenkleri.chunked(8).forEach { satirRenkler ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            satirRenkler.forEach { renk ->
+                                val kod = mircRenkleri.indexOf(renk)
+                                Box(modifier = Modifier.size(34.dp)
+                                    .background(renk)
+                                    .clickable { seciliArkaRenk = kod })
+                            }
+                        }
+                    }
+                    TextButton(onClick = { seciliOnRenk = null; seciliArkaRenk = null }) {
+                        Text("Renkleri temizle")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { paletAcik = false }) { Text("Tamam") } }
         )
     }
 
@@ -501,9 +542,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 placeholder = { Text("Bir mesaj girin") }, singleLine = true,
                 modifier = Modifier.weight(1f)
             )
+            Text("🎨", fontSize = 24.sp,
+                modifier = Modifier.clickable { paletAcik = true }
+                    .padding(horizontal = 8.dp, vertical = 8.dp))
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
-                    client.mesajVeyaKomutGonder(aktifPencere, yazilanMesaj)
+                    val on = seciliOnRenk
+                    val arka = seciliArkaRenk
+                    val renkKodu = when {
+                        on != null && arka != null -> "\u0003$on,$arka"
+                        on != null -> "\u0003$on"
+                        else -> ""
+                    }
+                    client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj)
                     yazilanMesaj = ""
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
