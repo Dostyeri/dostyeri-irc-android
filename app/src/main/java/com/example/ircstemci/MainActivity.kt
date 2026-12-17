@@ -162,10 +162,19 @@ private val nickRenkleri = listOf(
 )
 
 // [saat] gri, (nick) nicke özel renk, ** sistem mesajı mavi/yeşil.
-fun mesajMetni(satir: String, saatGoster: Boolean): AnnotatedString {
+fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): AnnotatedString {
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
+    val vurgula = kendiNick.isNotBlank() && govde.contains(kendiNick, ignoreCase = true) &&
+        !govde.startsWith("($kendiNick)") && !govde.contains("+$kendiNick)")
     return buildAnnotatedString {
+        if (vurgula) {
+            withStyle(SpanStyle(background = Color(0xFFFFF59D), color = Color(0xFFB71C1C),
+                fontWeight = FontWeight.Bold)) {
+                append(satir)
+            }
+            return@buildAnnotatedString
+        }
         if (saatGoster && saatSonu > 0) {
             withStyle(SpanStyle(color = Color(0xFF757575))) { append(satir.substring(0, saatSonu) + " ") }
         }
@@ -657,7 +666,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.padding(vertical = 2.dp))
                 }
             }
