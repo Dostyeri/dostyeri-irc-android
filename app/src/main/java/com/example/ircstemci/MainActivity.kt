@@ -1119,19 +1119,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 6.dp, vertical = 8.dp))
-            OutlinedTextField(
-                value = yazilanMesaj, onValueChange = { yazilanMesaj = it; tabSira = 0 },
-                placeholder = { Text("Bir mesaj girin",
-                    color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = if (geceModu) Color.White else Color.Black,
-                    unfocusedTextColor = if (geceModu) Color.White else Color.Black,
-                    cursorColor = if (geceModu) Color.White else Color.Black,
-                    focusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White,
-                    unfocusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White
-                ),
-                modifier = Modifier.weight(1f).height(42.dp)
-            )
+            Box(modifier = Modifier.weight(1f).height(42.dp)
+                .background(if (geceModu) Color(0xFF222222) else Color.White,
+                    androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart) {
+                if (yazilanMesaj.text.isEmpty()) {
+                    Text("Bir mesaj girin", fontSize = 15.sp,
+                        color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = yazilanMesaj,
+                    onValueChange = { yazilanMesaj = it; tabSira = 0 },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 15.sp,
+                        color = if (geceModu) Color.White else Color.Black),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                        if (geceModu) Color.White else Color.Black),
+                    modifier = Modifier.fillMaxWidth())
+            }
             Text("🎨", fontSize = 24.sp,
                 modifier = Modifier.clickable { paletAcik = true }
                     .padding(horizontal = 8.dp, vertical = 8.dp))
