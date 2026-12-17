@@ -45,6 +45,10 @@ class IrcClient(private val scope: CoroutineScope) {
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
 
+    private val _sethOnline = MutableStateFlow(0)
+    val sethOnline: StateFlow<Int> = _sethOnline.asStateFlow()
+    @Volatile private var sethBildirildi = false
+
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
     val sonOzelMesaj: StateFlow<Pair<String, String>?> = _sonOzelMesaj.asStateFlow()
 
@@ -68,6 +72,7 @@ class IrcClient(private val scope: CoroutineScope) {
         ilkKanal: String = DostYeriVarsayilan.VARSAYILAN_KANAL,
         useTls: Boolean = false
     ) {
+        sethBildirildi = false
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
         baglantiyiKes(yenidenBaglan = false)
@@ -267,6 +272,11 @@ class IrcClient(private val scope: CoroutineScope) {
             val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
             if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
                 val yeniUyeler = uyelerStr.split(" ").filter { it.isNotBlank() }
+                if (!sethBildirildi && yeniUyeler.any { temizNick(it).equals("Seth", true) }) {
+                    sethBildirildi = true
+                    _sethOnline.value++
+                    _pencereler.value.forEach { mesajEkle(it, "** DostyeriRC Yapımcısı Seth Online") }
+                }
                 scope.launch(Dispatchers.Main) {
                     val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
                     _kanalKullanicilari.value = _kanalKullanicilari.value +
@@ -282,6 +292,11 @@ class IrcClient(private val scope: CoroutineScope) {
             if (kanal.isNotBlank()) {
                 pencereEkle(kanal)
                 mesajEkle(kanal, "*** $nick kanala katıldı ($kanal)")
+                if (!sethBildirildi && nick.equals("Seth", true)) {
+                    sethBildirildi = true
+                    _sethOnline.value++
+                    _pencereler.value.forEach { mesajEkle(it, "** DostyeriRC Yapımcısı Seth Online") }
+                }
                 kullaniciEkle(kanal, nick)
             }
             return
