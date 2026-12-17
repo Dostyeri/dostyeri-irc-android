@@ -263,6 +263,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
     }
     val context = LocalContext.current
+    fun ikonNotYeriYap(notYeri: Boolean) {
+        try {
+            val pm = context.packageManager
+            pm.setComponentEnabledSetting(
+                ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
+                if (notYeri) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP)
+            pm.setComponentEnabledSetting(
+                ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
+                if (notYeri) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP)
+        } catch (_: Exception) { }
+    }
 
     val durum by client.baglantiDurumu.collectAsState()
     val ping by client.pingMs.collectAsState()
@@ -620,6 +635,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     item { AyarAnahtar("Uygulama kilidi açık", kilitAcik, geceModu) {
                         kilitAcik = it
                         prefs.edit().putBoolean("kilitAcik", it).apply()
+                        ikonNotYeriYap(it || geceModu)
                     } }
                     item { AyarAlan("Kilit şifresi (yeni)", yeniKilit, geceModu) { yeniKilit = it } }
                     item { Button(onClick = {
@@ -628,6 +644,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             kilitAcik = true
                             prefs.edit().putString("kilitSifre", yeniKilit)
                                 .putBoolean("kilitAcik", true).apply()
+                            ikonNotYeriYap(true)
                             yeniKilit = ""
                         }
                     }) { Text("Şifreyi Kaydet") } }
