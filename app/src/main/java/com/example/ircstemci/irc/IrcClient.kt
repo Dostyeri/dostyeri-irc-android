@@ -276,7 +276,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val kalan = satir.substringAfter(" NOTICE ")
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
-            val pencere = if (hedef.startsWith("#")) hedef else "Sunucu"
+            val temizHedef = hedef.trimStart('+', '@', '%')
+            val pencere = if (temizHedef.startsWith("#")) temizHedef else "Sunucu"
             mesajEkle(pencere, "-$gonderen- $metin")
             return
         }
@@ -300,7 +301,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
 
-            val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
+            val temizHedef2 = hedef.trimStart('+', '@', '%')
+            val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else temizHedef2
             if (pencere == gonderen) {
                 _sonOzelMesaj.value = gonderen to metin
                 if (!_okunmamis.value.contains(pencere)) {
