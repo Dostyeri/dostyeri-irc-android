@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -256,6 +257,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var operSifre by remember { mutableStateOf(prefs.getString("operSifre", "")!!) }
     var radyoCaliyor by remember { mutableStateOf(false) }
     var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var radyoSes by remember { mutableStateOf(0.7f) }
     var ozelKomutlar by remember { mutableStateOf(prefs.getString("komutlar", "")!!) }
     var otoKanallar by remember { mutableStateOf(prefs.getString("kanallar", "#Sohbet")!!) }
     var sslKullan by remember { mutableStateOf(prefs.getBoolean("ssl", false)) }
@@ -308,6 +310,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
                 )
+                player.setVolume(radyoSes, radyoSes)
                 player.setDataSource(yayin)
                 player.setOnPreparedListener { it.start() }
                 player.setOnErrorListener { mp, _, _ ->
@@ -768,6 +771,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     color = Color.Yellow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.offset { IntOffset(kayma.toInt(), 0) })
+            }
+        }
+        if (radyoCaliyor) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("🔊 Radyo", fontSize = 14.sp)
+                Slider(value = radyoSes, onValueChange = {
+                    radyoSes = it
+                    try { radyoPlayer?.setVolume(it, it) } catch (_: Exception) { }
+                }, modifier = Modifier.weight(1f))
             }
         }
         // Mesajlar + kullanıcılar
