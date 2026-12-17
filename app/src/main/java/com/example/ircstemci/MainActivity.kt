@@ -190,6 +190,7 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
                     govde.contains("kanalına katıldı") -> Color(0xFFB8860B)
                     govde.contains("çıktı") || govde.contains("ayrıldı") -> Color(0xFFB03030)
                     govde.contains("modunu ayarladı") -> Color(0xFF2E7D32)
+                    govde.contains("takma adını") && govde.contains("değiştirdi") -> Color(0xFFB8860B)
                     else -> Color(0xFF2F5D7C)
                 }
                 withStyle(SpanStyle(color = renk)) { append(renkliMetin(govde)) }
