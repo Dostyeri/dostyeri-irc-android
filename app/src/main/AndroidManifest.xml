@@ -34,8 +34,8 @@
             android:name=".GeceSimgesi"
             android:enabled="false"
             android:exported="true"
-            android:icon="@android:drawable/ic_menu_edit"
-            android:label="Notlar"
+            android:icon="@drawable/ic_notyeri"
+            android:label="NotYeri"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
