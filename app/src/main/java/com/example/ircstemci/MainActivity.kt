@@ -267,6 +267,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
     var tabOnEk by remember { mutableStateOf("") }
     var tabSira by remember { mutableStateOf(0) }
+    var sunucuDialog by remember { mutableStateOf(false) }
+    var girilenSunucu by remember { mutableStateOf("") }
 
     LaunchedEffect(nick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
         ozelKomutlar, otoKanallar, sslKullan) {
@@ -546,6 +548,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return
     }
 
+    if (sunucuDialog) {
+        AlertDialog(
+            onDismissRequest = { sunucuDialog = false },
+            title = { Text("Sunucu adresi") },
+            text = {
+                OutlinedTextField(value = girilenSunucu, onValueChange = { girilenSunucu = it },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (girilenSunucu.isNotBlank()) sunucuAdres = girilenSunucu.trim()
+                    sunucuDialog = false
+                }) { Text("BAĞLAN") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sunucuDialog = false }) { Text("İPTAL") }
+            }
+        )
+    }
+
     if (girisEkrani) {
         Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
@@ -614,7 +636,20 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
             Text(durum, style = MaterialTheme.typography.bodyMedium)
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(24.dp))
+            Text("Bir sunucu seçin", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold)
+            Text("DostYeri.Org", fontSize = 18.sp,
+                color = if (sunucuAdres.contains("dostyeri", true)) Mavi else Color.Gray,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp)
+                    .clickable { sunucuAdres = DostYeriVarsayilan.HOST })
+            Text("Diğer...", fontSize = 18.sp, color = Color.Gray,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp)
+                    .clickable { girilenSunucu = ""; sunucuDialog = true })
+            if (!sunucuAdres.contains("dostyeri", true)) {
+                Text(sunucuAdres, fontSize = 16.sp, color = Mavi)
+            }
+            Spacer(modifier = Modifier.height(24.dp))
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
                     .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFFFF3E0))
