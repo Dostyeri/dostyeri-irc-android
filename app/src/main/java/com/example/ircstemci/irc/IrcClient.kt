@@ -70,7 +70,11 @@ class IrcClient(private val scope: CoroutineScope) {
         port: Int = DostYeriVarsayilan.PORT_TCP,
         nick: String = DostYeriVarsayilan.VARSAYILAN_NICK,
         ilkKanal: String = DostYeriVarsayilan.VARSAYILAN_KANAL,
-        useTls: Boolean = false
+        useTls: Boolean = false,
+        sunucuSifresi: String = "",
+        nickServSifresi: String = "",
+        ozelKomutlar: String = "",
+        alternatifNick: String = ""
     ) {
         sethBildirildi = false
         bagliKal = true
@@ -108,12 +112,24 @@ class IrcClient(private val scope: CoroutineScope) {
                 mesajEkle("Sunucu", "*** $hedefHost:$port (${if (useTls) "TLS" else "TCP"}) bağlandı.")
                 _baglantiDurumu.value = "Bağlandı ($aktifNick)"
 
+                if (sunucuSifresi.isNotBlank()) hamGonder("PASS $sunucuSifresi")
                 hamGonder("NICK $aktifNick")
                 hamGonder("USER $aktifNick 0 * :DostYeriIRC")
 
-                if (ilkKanal.isNotBlank()) {
-                    kanalaKatil(ilkKanal)
+                if (nickServSifresi.isNotBlank()) {
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(2_000)
+                        hamGonder("PRIVMSG NickServ :IDENTIFY $nickServSifresi")
+                    }
                 }
+                ozelKomutlar.lines().map { it.trim() }.filter { it.isNotBlank() }.forEach { komut ->
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(2_500)
+                        hamGonder(komut.removePrefix("/"))
+                    }
+                }
+                ilkKanal.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    .forEach { kanalaKatil(it) }
                 scope.launch(Dispatchers.IO) {
                     while (yeniSocket.isConnected && !yeniSocket.isClosed) {
                         hamGonder("PING :${System.currentTimeMillis()}")
@@ -321,6 +337,13 @@ class IrcClient(private val scope: CoroutineScope) {
                 }
                 kullaniciCikar(kanal, nick)
             }
+            return
+        }
+        if (satir.contains(" 433 ")) {
+            val alt = aktifNick + "_"
+            aktifNick = alt
+            scope.launch(Dispatchers.IO) { hamGonder("NICK $alt") }
+            mesajEkle("Sunucu", "** Nick kullanımda, $alt deneniyor")
             return
         }
         // Sayısal cevaplar (whois vb.) statüde ** ile
