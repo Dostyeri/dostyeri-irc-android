@@ -388,6 +388,26 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             return
         }
 
+        if (satir.startsWith(":") && satir.contains(" NICK ")) {
+            val eskiNick = satir.substring(1).substringBefore("!")
+            val yeniNick = satir.substringAfter(" NICK ").removePrefix(":").trim()
+            if (yeniNick.isNotBlank()) {
+                if (eskiNick.equals(aktifNick, true)) aktifNick = yeniNick
+                _pencereler.value.filter { it.startsWith("#") }.forEach { kanal ->
+                    val uyeler = _kanalKullanicilari.value[kanal].orEmpty()
+                    if (uyeler.any { temizNick(it).equals(eskiNick, true) }) {
+                        mesajEkle(kanal, "** $eskiNick takma adını $yeniNick olarak değiştirdi")
+                        _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to
+                            kullanicilariSirala(uyeler.map {
+                                val onEk = it.takeWhile { c -> c in "~&@%+" }
+                                if (temizNick(it).equals(eskiNick, true)) onEk + yeniNick else it
+                            }))
+                    }
+                }
+            }
+            return
+        }
+
         if (satir.startsWith(":") && satir.contains(" PART ")) {
             val nick = satir.substring(1).substringBefore("!")
             val kanal = satir.substringAfter(" PART ").substringBefore(" ").trim()
