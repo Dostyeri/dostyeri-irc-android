@@ -46,7 +46,7 @@
             android:name=".SimgeYildiz"
             android:enabled="false"
             android:exported="true"
-            android:icon="@android:drawable/ic_star_big_on"
+            android:icon="@android:drawable/star_big_on"
             android:label="DostyeriRC"
             android:targetActivity=".MainActivity">
             <intent-filter>
