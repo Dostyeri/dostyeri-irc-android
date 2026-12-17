@@ -55,6 +55,11 @@ class IrcClient(private val scope: CoroutineScope) {
     private var socket: Socket? = null
     private var writer: BufferedWriter? = null
     private var okumaJob: Job? = null
+    @Volatile private var bagliKal = false
+    private var sonHost = DostYeriVarsayilan.HOST
+    private var sonPort = DostYeriVarsayilan.PORT_TCP
+    private var sonKanal = DostYeriVarsayilan.VARSAYILAN_KANAL
+    private var sonTls = false
 
     fun baglan(
         host: String = DostYeriVarsayilan.HOST,
@@ -63,7 +68,10 @@ class IrcClient(private val scope: CoroutineScope) {
         ilkKanal: String = DostYeriVarsayilan.VARSAYILAN_KANAL,
         useTls: Boolean = false
     ) {
-        baglantiyiKes()
+        bagliKal = true
+        sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
+        baglantiyiKes(yenidenBaglan = false)
+        bagliKal = true
         aktifNick = nick.trim().ifBlank { DostYeriVarsayilan.VARSAYILAN_NICK }
         val hedefHost = host.trim().ifBlank { DostYeriVarsayilan.HOST }
 
@@ -84,6 +92,7 @@ class IrcClient(private val scope: CoroutineScope) {
                     tcpSocket.connect(InetSocketAddress(hedefHost, port), 10_000)
                     tcpSocket
                 }
+                yeniSocket.keepAlive = true
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
@@ -116,6 +125,13 @@ class IrcClient(private val scope: CoroutineScope) {
             } finally {
                 _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
+                if (bagliKal) {
+                    mesajEkle("Sunucu", "*** 5 saniye içinde yeniden bağlanılıyor...")
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(5_000)
+                        if (bagliKal) baglan(sonHost, sonPort, aktifNick, sonKanal, sonTls)
+                    }
+                }
             }
         }
     }
@@ -228,7 +244,17 @@ class IrcClient(private val scope: CoroutineScope) {
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
 
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
-            if (pencere == gonderen) _sonOzelMesaj.value = gonderen to metin
+            if (pencere == gonderen) {
+                _sonOzelMesaj.value = gonderen to metin
+                _pencereler.value.filter { it != pencere }.forEach {
+                    mesajEkle(it, "** $gonderen kullanıcısından yeni özel mesaj ('Pencereler' alt menüsünden erişilebilir)")
+                }
+            } else if (metin.contains(aktifNick, ignoreCase = true) &&
+                !gonderen.equals(aktifNick, ignoreCase = true)) {
+                _pencereler.value.filter { it != pencere }.forEach {
+                    mesajEkle(it, "** $gonderen, $pencere kanalında takma adınızı söyledi")
+                }
+            }
             pencereEkle(pencere)
             mesajEkle(pencere, "($gonderen) $metin")
             return
@@ -368,13 +394,15 @@ class IrcClient(private val scope: CoroutineScope) {
     }
 
     fun cikisYap() {
+        bagliKal = false
         scope.launch(Dispatchers.IO) {
             hamGonder("QUIT :DostyeriRC")
             baglantiyiKes()
         }
     }
 
-    fun baglantiyiKes() {
+    fun baglantiyiKes(yenidenBaglan: Boolean = true) {
+        if (!yenidenBaglan) { /* iç kullanım */ } else bagliKal = false
         okumaJob?.cancel()
         okumaJob = null
         try {
