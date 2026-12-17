@@ -1,5 +1,6 @@
 package com.example.ircstemci
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +24,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,10 +41,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ircstemci.irc.DostYeriVarsayilan
 import com.example.ircstemci.irc.IrcClient
+
+private val Mavi = Color(0xFF1479A8)
+private val Pembe = Color(0xFFE91E63)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,10 +65,62 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    IrcTamEkran(
-                        modifier = Modifier.padding(innerPadding)
-                    )
+                    IrcTamEkran(modifier = Modifier.padding(innerPadding))
                 }
+            }
+        }
+    }
+}
+
+private val mircRenkleri = listOf(
+    Color.White, Color.Black, Color(0xFF00007F), Color(0xFF009300),
+    Color.Red, Color(0xFF7F0000), Color(0xFF9C009C), Color(0xFFFC7F00),
+    Color.Yellow, Color(0xFF00FC00), Color(0xFF009393), Color(0xFF00FFFF),
+    Color.Blue, Color(0xFFFF00FF), Color(0xFF7F7F7F), Color(0xFFD2D2D2)
+)
+
+// mIRC renk/kalın kodlarını gerçek renklere çevirir.
+fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    var on: Color? = null
+    var arka: Color? = null
+    var kalin = false
+    var italik = false
+    var altiCizili = false
+    fun stil() = SpanStyle(
+        color = on ?: Color.Unspecified,
+        background = arka ?: Color.Unspecified,
+        fontWeight = if (kalin) FontWeight.Bold else null,
+        fontStyle = if (italik) FontStyle.Italic else null,
+        textDecoration = if (altiCizili) TextDecoration.Underline else null
+    )
+    while (i < ham.length) {
+        when (ham[i]) {
+            '\u0003' -> {
+                i++
+                var sayi = ""
+                while (i < ham.length && sayi.length < 2 && ham[i].isDigit()) { sayi += ham[i]; i++ }
+                if (sayi.isEmpty()) { on = null; arka = null }
+                else {
+                    on = mircRenkleri.getOrNull(sayi.toInt() % 16)
+                    if (i < ham.length && ham[i] == ',' && i + 1 < ham.length && ham[i + 1].isDigit()) {
+                        i++
+                        var arkaSayi = ""
+                        while (i < ham.length && arkaSayi.length < 2 && ham[i].isDigit()) { arkaSayi += ham[i]; i++ }
+                        arka = mircRenkleri.getOrNull(arkaSayi.toInt() % 16)
+                    }
+                }
+            }
+            '\u0002' -> { kalin = !kalin; i++ }
+            '\u001D' -> { italik = !italik; i++ }
+            '\u001F' -> { altiCizili = !altiCizili; i++ }
+            '\u000F' -> { on = null; arka = null; kalin = false; italik = false; altiCizili = false; i++ }
+            '\u0016' -> i++
+            else -> {
+                var j = i
+                while (j < ham.length && ham[j] !in "\u0003\u0002\u001D\u001F\u000F\u0016") j++
+                withStyle(stil()) { append(ham.substring(i, j)) }
+                i = j
             }
         }
     }
@@ -65,42 +130,36 @@ class MainActivity : ComponentActivity() {
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val client = remember { IrcClient(scope) }
+    val context = LocalContext.current
 
     val durum by client.baglantiDurumu.collectAsState()
+    val ping by client.pingMs.collectAsState()
     val pencereler by client.pencereler.collectAsState()
     val pencereMesajlari by client.pencereMesajlari.collectAsState()
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
 
-    var ayarlarAcik by remember { mutableStateOf(true) }
-    var host by remember { mutableStateOf(DostYeriVarsayilan.HOST) }
-    var portText by remember { mutableStateOf(DostYeriVarsayilan.PORT_TCP.toString()) }
+    var girisEkrani by remember { mutableStateOf(true) }
     var nick by remember { mutableStateOf(DostYeriVarsayilan.VARSAYILAN_NICK) }
-    var ilkKanal by remember { mutableStateOf(DostYeriVarsayilan.VARSAYILAN_KANAL) }
-    var useTls by remember { mutableStateOf(false) }
-
     var aktifPencere by remember { mutableStateOf("Sunucu") }
-    var yeniKanalText by remember { mutableStateOf("") }
     var yazilanMesaj by remember { mutableStateOf("") }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
+    var menuAcik by remember { mutableStateOf(false) }
+    var kullanicilarAcik by remember { mutableStateOf(false) }
+    var pencerelerAcik by remember { mutableStateOf(false) }
+    var kanalEkleAcik by remember { mutableStateOf(false) }
+    var hakkindaAcik by remember { mutableStateOf(false) }
+    var yeniKanalText by remember { mutableStateOf("") }
 
     LaunchedEffect(pencereler) {
         if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
             aktifPencere = pencereler.last()
         }
     }
-
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
-    val aktifKullanicilar = if (aktifPencere.startsWith("#")) {
-        kanalKullanicilari[aktifPencere].orEmpty()
-    } else {
-        emptyList()
-    }
-
+    val aktifKullanicilar = if (aktifPencere.startsWith("#")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
     val listState = rememberLazyListState()
     LaunchedEffect(aktifMesajlar.size, aktifPencere) {
-        if (aktifMesajlar.isNotEmpty()) {
-            listState.animateScrollToItem(aktifMesajlar.size - 1)
-        }
+        if (aktifMesajlar.isNotEmpty()) listState.animateScrollToItem(aktifMesajlar.size - 1)
     }
 
     if (seciliKullanici != null) {
@@ -109,69 +168,97 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             onDismissRequest = { seciliKullanici = null },
             title = { Text("Hareketler") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    hareketler.forEach { hareket ->
-                        Text(
-                            text = hareket,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val hedefNick = seciliKullanici!!
-                                    client.kullaniciHareketiGonder(aktifPencere, hedefNick, hareket)
-                                    if (hareket == "PV") {
-                                        val temiz = hedefNick.trim()
-                                            .removePrefix("~").removePrefix("&")
-                                            .removePrefix("@").removePrefix("%").removePrefix("+")
-                                        aktifPencere = temiz
-                                    }
-                                    seciliKullanici = null
+                LazyColumn {
+                    items(hareketler) { hareket ->
+                        Text(hareket, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                val hedef = seciliKullanici!!
+                                client.kullaniciHareketiGonder(aktifPencere, hedef, hareket)
+                                if (hareket == "PV") {
+                                    aktifPencere = hedef.trim().trimStart('~', '&', '@', '%', '+')
                                 }
-                                .padding(vertical = 10.dp, horizontal = 4.dp)
-                        )
+                                seciliKullanici = null
+                            }.padding(vertical = 10.dp, horizontal = 4.dp))
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { seciliKullanici = null }) {
-                    Text("Kapat")
+            confirmButton = { TextButton(onClick = { seciliKullanici = null }) { Text("Kapat") } }
+        )
+    }
+    if (pencerelerAcik) {
+        AlertDialog(
+            onDismissRequest = { pencerelerAcik = false },
+            title = { Text("Pencereler") },
+            text = {
+                Column {
+                    pencereler.forEach { pencere ->
+                        Text(pencere, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                aktifPencere = pencere; pencerelerAcik = false
+                            }.padding(vertical = 10.dp, horizontal = 4.dp))
+                    }
                 }
-            }
+            },
+            confirmButton = { TextButton(onClick = { pencerelerAcik = false }) { Text("Kapat") } }
+        )
+    }
+    if (kanalEkleAcik) {
+        AlertDialog(
+            onDismissRequest = { kanalEkleAcik = false },
+            title = { Text("Kanala Gir") },
+            text = {
+                OutlinedTextField(value = yeniKanalText, onValueChange = { yeniKanalText = it },
+                    placeholder = { Text("#Radyo") }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (yeniKanalText.isNotBlank()) {
+                        client.kanalaKatil(yeniKanalText)
+                        val temiz = yeniKanalText.trim()
+                        aktifPencere = if (temiz.startsWith("#")) temiz else "#$temiz"
+                        yeniKanalText = ""
+                    }
+                    kanalEkleAcik = false
+                }) { Text("Gir") }
+            },
+            dismissButton = { TextButton(onClick = { kanalEkleAcik = false }) { Text("Vazgeç") } }
+        )
+    }
+    if (hakkindaAcik) {
+        AlertDialog(
+            onDismissRequest = { hakkindaAcik = false },
+            title = { Text("DostyeriRC") },
+            text = { Text("DostYeri.Org sohbet uygulaması\nirc.dostyeri.org") },
+            confirmButton = { TextButton(onClick = { hakkindaAcik = false }) { Text("Kapat") } }
         )
     }
 
-
-    if (ayarlarAcik) {
-        Column(
-            modifier = modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+    if (girisEkrani) {
+        Column(modifier = modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                modifier = Modifier.fillMaxWidth()
-                    .background(androidx.compose.ui.graphics.Color(0xFF1479A8))
+                modifier = Modifier.fillMaxWidth().background(Mavi)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("DostyeriRC", color = androidx.compose.ui.graphics.Color.White,
+                Text("DostyeriRC", color = Color.White,
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(90.dp))
-            Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
-            Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold,
-                color = androidx.compose.ui.graphics.Color(0xFF1479A8))
+            Row {
+                Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = Mavi)
+            }
             Spacer(modifier = Modifier.height(40.dp))
-            OutlinedTextField(
-                value = nick, onValueChange = { nick = it },
+            OutlinedTextField(value = nick, onValueChange = { nick = it },
                 label = { Text("Takma İsim") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
-            )
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
             Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = {
                     if (nick.isNotBlank()) {
                         aktifPencere = "Sunucu"
                         client.baglan(nick = nick)
-                        ayarlarAcik = false
+                        girisEkrani = false
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
@@ -182,235 +269,108 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = "DostyeriRC",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-
+    Column(modifier = modifier.fillMaxSize()) {
+        // Üst bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth().background(Mavi)
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = durum,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(onClick = { ayarlarAcik = !ayarlarAcik }) {
-                Text(if (ayarlarAcik) "Gizle" else "Sunucu")
+            Column(modifier = Modifier.weight(1f)) {
+                Text("DostYeri.Org", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(if (ping != null) "Ping: ${ping}.0 ms" else durum,
+                    color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp)
             }
-        }
-
-        if (ayarlarAcik) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("Sunucu Adresi") },
-                    singleLine = true,
-                    modifier = Modifier.weight(2f)
-                )
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Port") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = nick,
-                    onValueChange = { nick = it },
-                    label = { Text("Takma İsim") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = ilkKanal,
-                    onValueChange = { ilkKanal = it },
-                    label = { Text("İlk Kanal") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("TLS (SSL)")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = useTls,
-                        onCheckedChange = { checked ->
-                            useTls = checked
-                            if (checked && portText == DostYeriVarsayilan.PORT_TCP.toString()) {
-                                portText = DostYeriVarsayilan.PORT_TLS.toString()
-                            } else if (!checked && portText == DostYeriVarsayilan.PORT_TLS.toString()) {
-                                portText = DostYeriVarsayilan.PORT_TCP.toString()
-                            }
-                        }
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val port = portText.toIntOrNull()
-                                ?: if (useTls) DostYeriVarsayilan.PORT_TLS else DostYeriVarsayilan.PORT_TCP
-                            if (nick.isNotBlank()) {
-                                aktifPencere = "Sunucu"
-                                client.baglan(
-                                    host = host.ifBlank { DostYeriVarsayilan.HOST },
-                                    port = port,
-                                    nick = nick,
-                                    ilkKanal = ilkKanal,
-                                    useTls = useTls
-                                )
-                                ayarlarAcik = false
-                            }
-                        }
-                    ) {
-                        Text("Bağlan")
-                    }
-                    OutlinedButton(onClick = { client.baglantiyiKes() }) {
-                        Text("Kes")
-                    }
+            Text("+", color = Color.White, fontSize = 28.sp,
+                modifier = Modifier.clickable { kanalEkleAcik = true }.padding(horizontal = 14.dp, vertical = 6.dp))
+            Box {
+                Text("⋮", color = Color.White, fontSize = 26.sp,
+                    modifier = Modifier.clickable { menuAcik = true }.padding(horizontal = 12.dp, vertical = 6.dp))
+                DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
+                    DropdownMenuItem(text = { Text("Kullanıcılar") }, onClick = {
+                        kullanicilarAcik = !kullanicilarAcik; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Pencereler") }, onClick = {
+                        pencerelerAcik = true; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Tüm Bağlantıları Kes") }, onClick = {
+                        client.baglantiyiKes(); girisEkrani = true; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Ayarlar") }, onClick = {
+                        girisEkrani = true; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Hakkında...") }, onClick = {
+                        hakkindaAcik = true; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Çıkış") }, onClick = {
+                        menuAcik = false
+                        client.cikisYap()
+                        (context as? Activity)?.finishAffinity()
+                    })
                 }
             }
         }
-
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        // Kanal sekmeleri
+        LazyRow(modifier = Modifier.fillMaxWidth().background(Mavi)) {
             items(pencereler) { pencere ->
-                FilterChip(
-                    selected = pencere == aktifPencere,
-                    onClick = { aktifPencere = pencere },
-                    label = { Text(pencere) }
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = yeniKanalText,
-                onValueChange = { yeniKanalText = it },
-                placeholder = { Text("Yeni kanal (ör. #Radyo)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(
-                onClick = {
-                    if (yeniKanalText.isNotBlank()) {
-                        client.kanalaKatil(yeniKanalText)
-                        val temiz = yeniKanalText.trim()
-                        aktifPencere = if (temiz.startsWith("#")) temiz else "#$temiz"
-                        yeniKanalText = ""
-                    }
+                Column(
+                    modifier = Modifier.clickable { aktifPencere = pencere }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(pencere, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(modifier = Modifier.width(48.dp).height(3.dp)
+                        .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
                 }
-            ) {
-                Text("Gir")
             }
         }
-
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        // Mesajlar + kullanıcılar
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(if (aktifKullanicilar.isNotEmpty()) 2.3f else 1f)
-                    .fillMaxHeight()
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(
-                        text = satir,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
+                    Text(renkliMetin(satir), fontSize = 16.sp,
+                        modifier = Modifier.padding(vertical = 2.dp))
                 }
             }
-
-            if (aktifKullanicilar.isNotEmpty()) {
+            if (kullanicilarAcik && aktifKullanicilar.isNotEmpty()) {
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.width(170.dp).fillMaxHeight()
+                        .background(Color(0xFFF5F5F5)).padding(6.dp)
                 ) {
-                    item {
-                        Text(
-                            text = "Kullanıcılar (${aktifKullanicilar.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                     items(aktifKullanicilar) { uye ->
-                        Text(
-                            text = uye,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .fillMaxWidth()
+                        Text(uye, fontSize = 16.sp,
+                            color = when {
+                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> Color(0xFF8B3A3A)
+                                uye.startsWith("%") -> Color(0xFF2F4F6F)
+                                uye.startsWith("+") -> Color(0xFF4E7A51)
+                                else -> Color.Black
+                            },
+                            modifier = Modifier.fillMaxWidth()
                                 .clickable { seciliKullanici = uye }
-                                .padding(vertical = 4.dp)
-                        )
+                                .padding(vertical = 8.dp, horizontal = 4.dp))
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(2.dp))
-
+        // Mesaj girişi
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
-                value = yazilanMesaj,
-                onValueChange = { yazilanMesaj = it },
-                placeholder = { Text("$aktifPencere mesaj veya /join #kanal") },
-                singleLine = true,
+                value = yazilanMesaj, onValueChange = { yazilanMesaj = it },
+                placeholder = { Text("Bir mesaj girin") }, singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = {
+            Text("➤", fontSize = 26.sp, color = Color.Gray,
+                modifier = Modifier.clickable {
                     client.mesajVeyaKomutGonder(aktifPencere, yazilanMesaj)
                     yazilanMesaj = ""
-                }
-            ) {
-                Text("Gönder")
-            }
+                }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
     }
 }
