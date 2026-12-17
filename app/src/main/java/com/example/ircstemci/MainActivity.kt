@@ -86,6 +86,7 @@ import com.example.ircstemci.irc.DostYeriVarsayilan
 import com.example.ircstemci.irc.IrcClient
 
 private val Mavi = Color(0xFF1479A8)
+private object RadyoTutucu { var player: MediaPlayer? = null; var caliyor = false }
 private val Pembe = Color(0xFFE91E63)
 
 class MainActivity : ComponentActivity() {
@@ -286,7 +287,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var sunucuSifre by remember { mutableStateOf(prefs.getString("sunucuSifre", "")!!) }
     var nickServSifre by remember { mutableStateOf(prefs.getString("nickServSifre", "")!!) }
     var operSifre by remember { mutableStateOf(prefs.getString("operSifre", "")!!) }
-    var radyoCaliyor by remember { mutableStateOf(false) }
+    var radyoCaliyor by remember { mutableStateOf(RadyoTutucu.caliyor) }
     var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var radyoSes by remember { mutableStateOf(0.7f) }
     var ozelKomutlar by remember { mutableStateOf(prefs.getString("komutlar", "")!!) }
@@ -335,8 +336,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     fun radyoAc() {
-        if (radyoCaliyor) return
+        if (RadyoTutucu.caliyor && RadyoTutucu.player != null) { radyoCaliyor = true; return }
         radyoCaliyor = true
+        RadyoTutucu.caliyor = true
         Thread {
             try {
                 val pls = java.net.URL("http://dinle.dostfm.org:8948/listen.pls")
@@ -355,18 +357,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 player.setOnPreparedListener { it.start() }
                 player.setOnErrorListener { mp, _, _ ->
                     try { mp.release() } catch (_: Exception) { }
-                    radyoCaliyor = false
+                    radyoCaliyor = false; RadyoTutucu.caliyor = false; RadyoTutucu.player = null
                     true
                 }
                 player.prepareAsync()
                 radyoPlayer = player
+                RadyoTutucu.player = player
             } catch (_: Exception) {
-                radyoCaliyor = false
+                radyoCaliyor = false; RadyoTutucu.caliyor = false
             }
         }.start()
     }
     fun radyoKapat() {
-        try { radyoPlayer?.stop(); radyoPlayer?.release() } catch (_: Exception) { }
+        try { RadyoTutucu.player?.stop(); RadyoTutucu.player?.release() } catch (_: Exception) { }
+        try { if (radyoPlayer !== RadyoTutucu.player) { radyoPlayer?.stop(); radyoPlayer?.release() } } catch (_: Exception) { }
+        RadyoTutucu.player = null; RadyoTutucu.caliyor = false
         radyoPlayer = null
         radyoCaliyor = false
     }
@@ -596,6 +601,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 modifier = Modifier.fillMaxWidth()
                                     .clickable {
                                         if (anahtar == "cikis") {
+                                            radyoKapat()
                                             client.cikisYap()
                                             (context as? Activity)?.finishAffinity()
                                         } else ayarKategori = anahtar
@@ -936,6 +942,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     })
                     DropdownMenuItem(text = { Text("Çıkış") }, onClick = {
                         menuAcik = false
+                        radyoKapat()
                         client.cikisYap()
                         (context as? Activity)?.finishAffinity()
                     })
