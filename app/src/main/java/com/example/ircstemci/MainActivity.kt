@@ -49,6 +49,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
@@ -886,7 +887,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }.padding(horizontal = 6.dp, vertical = 8.dp))
             OutlinedTextField(
                 value = yazilanMesaj, onValueChange = { yazilanMesaj = it; tabSira = 0 },
-                placeholder = { Text("Bir mesaj girin") }, singleLine = true,
+                placeholder = { Text("Bir mesaj girin",
+                    color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = if (geceModu) Color.White else Color.Black,
+                    unfocusedTextColor = if (geceModu) Color.White else Color.Black,
+                    cursorColor = if (geceModu) Color.White else Color.Black,
+                    focusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White,
+                    unfocusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White
+                ),
                 modifier = Modifier.weight(1f)
             )
             Text("🎨", fontSize = 24.sp,
