@@ -295,9 +295,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var nick by remember { mutableStateOf(prefs.getString("nick", DostYeriVarsayilan.VARSAYILAN_NICK)!!) }
     var sunucuAdres by remember { mutableStateOf(prefs.getString("adres", DostYeriVarsayilan.HOST)!!) }
     var sunucuPort by remember { mutableStateOf(prefs.getString("port", "6667")!!) }
-    var sunucuSifre by remember { mutableStateOf(prefs.getString("sunucuSifre", "")!!) }
-    var nickServSifre by remember { mutableStateOf(prefs.getString("nickServSifre", "")!!) }
-    var operSifre by remember { mutableStateOf(prefs.getString("operSifre", "")!!) }
+    var sunucuSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("sunucuSifre", "")!!)) }
+    var nickServSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("nickServSifre", "")!!)) }
+    var operSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("operSifre", "")!!)) }
     var radyoCaliyor by remember { mutableStateOf(RadyoTutucu.caliyor) }
     var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var radyoSes by remember { mutableStateOf(0.7f) }
@@ -319,12 +319,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var ayarlarAcik by remember { mutableStateOf(false) }
     var ayarKategori by remember { mutableStateOf("secim") }
     var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
-    var kilitSifre by remember { mutableStateOf(prefs.getString("kilitSifre", "") ?: "") }
+    var kilitSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")) }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var kilitli by remember { mutableStateOf(
         (prefs.getBoolean("kilitAcik", false) || prefs.getBoolean("gece", false)) &&
-        !(prefs.getString("kilitSifre", "") ?: "").isBlank()) }
+        !(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")).isBlank()) }
     var girilenKilit by remember { mutableStateOf("") }
     var yeniKilit by remember { mutableStateOf("") }
     val yasamDongusu = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -353,8 +353,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         ozelKomutlar, otoKanallar, sslKullan) {
         prefs.edit()
             .putString("nick", nick).putString("adres", sunucuAdres)
-            .putString("port", sunucuPort).putString("sunucuSifre", sunucuSifre)
-            .putString("nickServSifre", nickServSifre).putString("operSifre", operSifre)
+            .putString("port", sunucuPort).putString("sunucuSifre", Guvenlik.sifrele(sunucuSifre))
+            .putString("nickServSifre", Guvenlik.sifrele(nickServSifre)).putString("operSifre", Guvenlik.sifrele(operSifre))
             .putString("komutlar", ozelKomutlar).putString("kanallar", otoKanallar)
             .putBoolean("ssl", sslKullan).apply()
     }
@@ -646,7 +646,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         if (yeniKilit.isNotBlank()) {
                             kilitSifre = yeniKilit
                             kilitAcik = true
-                            prefs.edit().putString("kilitSifre", yeniKilit)
+                            prefs.edit().putString("kilitSifre", Guvenlik.sifrele(yeniKilit))
                                 .putBoolean("kilitAcik", true).apply()
                             ikonNotYeriYap(true)
                             yeniKilit = ""
