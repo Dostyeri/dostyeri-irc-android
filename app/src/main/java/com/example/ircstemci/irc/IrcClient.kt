@@ -74,7 +74,8 @@ class IrcClient(private val scope: CoroutineScope) {
         sunucuSifresi: String = "",
         nickServSifresi: String = "",
         ozelKomutlar: String = "",
-        alternatifNick: String = ""
+        alternatifNick: String = "",
+        operSifresi: String = ""
     ) {
         sethBildirildi = false
         bagliKal = true
@@ -120,6 +121,12 @@ class IrcClient(private val scope: CoroutineScope) {
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(2_000)
                         hamGonder("PRIVMSG NickServ :IDENTIFY $nickServSifresi")
+                    }
+                }
+                if (operSifresi.isNotBlank()) {
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(3_000)
+                        hamGonder("OPER $aktifNick $operSifresi")
                     }
                 }
                 ozelKomutlar.lines().map { it.trim() }.filter { it.isNotBlank() }.forEach { komut ->
