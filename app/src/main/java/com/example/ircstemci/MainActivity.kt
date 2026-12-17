@@ -235,7 +235,13 @@ fun AyarAnahtar(etiket: String, deger: Boolean, degisti: (Boolean) -> Unit) {
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val uygulamaContext = androidx.compose.ui.platform.LocalContext.current
-    val client = remember { IrcClient(scope, uygulamaContext.applicationContext) }
+    val client = remember {
+        com.example.ircstemci.irc.IrcClientTutucu.ornek
+            ?: IrcClient(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main),
+                uygulamaContext.applicationContext).also {
+                com.example.ircstemci.irc.IrcClientTutucu.ornek = it
+            }
+    }
     val context = LocalContext.current
 
     val durum by client.baglantiDurumu.collectAsState()
@@ -247,7 +253,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val vurgulu by client.vurgulu.collectAsState()
     val girisler by client.girisler.collectAsState()
 
-    var girisEkrani by remember { mutableStateOf(true) }
+    var girisEkrani by remember { mutableStateOf(!client.bagliMi) }
     val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
     var nick by remember { mutableStateOf(prefs.getString("nick", DostYeriVarsayilan.VARSAYILAN_NICK)!!) }
     var sunucuAdres by remember { mutableStateOf(prefs.getString("adres", DostYeriVarsayilan.HOST)!!) }
@@ -653,6 +659,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             operSifresi = operSifre
                         )
                         girisEkrani = false
+                        if (!geceModu) {
+                            try {
+                                val servis = android.content.Intent(context, BaglantiServisi::class.java)
+                                if (android.os.Build.VERSION.SDK_INT >= 26)
+                                    context.startForegroundService(servis)
+                                else context.startService(servis)
+                            } catch (_: Exception) { }
+                        }
                         radyoAc()
                     }
                 },
