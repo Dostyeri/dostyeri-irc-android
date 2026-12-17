@@ -233,7 +233,8 @@ fun AyarAnahtar(etiket: String, deger: Boolean, degisti: (Boolean) -> Unit) {
 @Composable
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
-    val client = remember { IrcClient(scope) }
+    val uygulamaContext = androidx.compose.ui.platform.LocalContext.current
+    val client = remember { IrcClient(scope, uygulamaContext.applicationContext) }
     val context = LocalContext.current
 
     val durum by client.baglantiDurumu.collectAsState()
