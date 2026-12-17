@@ -15,7 +15,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -217,6 +225,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     val sonOzel by client.sonOzelMesaj.collectAsState()
+    val sethSayac by client.sethOnline.collectAsState()
+    var sethBanner by remember { mutableStateOf(false) }
+    LaunchedEffect(sethSayac) {
+        if (sethSayac > 0) {
+            sethBanner = true
+            kotlinx.coroutines.delay(15_000)
+            sethBanner = false
+        }
+    }
     LaunchedEffect(sonOzel, geceModu) {
         val mesaj = sonOzel
         if (mesaj != null && !geceModu) {
@@ -501,6 +518,20 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (sethBanner) {
+            val gecis = rememberInfiniteTransition(label = "kayan")
+            val kayma by gecis.animateFloat(
+                initialValue = 400f, targetValue = -400f,
+                animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
+                label = "kayma"
+            )
+            Box(modifier = Modifier.fillMaxWidth().background(Color(0xFF7F0000))
+                .padding(vertical = 4.dp)) {
+                Text("★ DostyeriRC Yapımcısı Seth Online ★",
+                    color = Color.Yellow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    modifier = Modifier.padding(start = kayma.coerceAtLeast(0f).dp))
+            }
+        }
         // Mesajlar + kullanıcılar
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
@@ -519,6 +550,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 ) {
                     items(aktifKullanicilar) { uye ->
                         Text(uye, fontSize = 16.sp,
+                            fontWeight = if (uye.trimStart('~', '&', '@', '%', '+').equals("Seth", true) ||
+                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@"))
+                                FontWeight.ExtraBold else FontWeight.Normal,
                             color = when {
                                 uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> Color(0xFF8B3A3A)
                                 uye.startsWith("%") -> Color(0xFF2F4F6F)
