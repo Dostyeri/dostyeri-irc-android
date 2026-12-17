@@ -31,7 +31,9 @@ object DostYeriVarsayilan {
     const val VARSAYILAN_KANAL = "#Sohbet"
 }
 
-class IrcClient(private val scope: CoroutineScope) {
+class IrcClient(private val scope: CoroutineScope, private val context: android.content.Context? = null) {
+    private val yoksayilanlar = mutableSetOf<String>()
+    private val kayitlar = context?.getSharedPreferences("sohbet_kaydi", android.content.Context.MODE_PRIVATE)
 
     private val _baglantiDurumu = MutableStateFlow("Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})")
     val baglantiDurumu: StateFlow<String> = _baglantiDurumu.asStateFlow()
@@ -265,6 +267,7 @@ class IrcClient(private val scope: CoroutineScope) {
         }
         if (satir.startsWith(":") && satir.contains(" NOTICE ")) {
             val gonderen = satir.substring(1).substringBefore("!")
+            if (yoksayilanlar.contains(gonderen.lowercase())) return
             val kalan = satir.substringAfter(" NOTICE ")
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
@@ -287,6 +290,7 @@ class IrcClient(private val scope: CoroutineScope) {
         val privmsgIndex = satir.indexOf(" PRIVMSG ")
         if (satir.startsWith(":") && privmsgIndex != -1) {
             val gonderen = satir.substring(1, privmsgIndex).substringBefore("!")
+            if (yoksayilanlar.contains(gonderen.lowercase())) return
             val kalan = satir.substring(privmsgIndex + " PRIVMSG ".length)
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
@@ -471,6 +475,19 @@ class IrcClient(private val scope: CoroutineScope) {
                         }
                     }
                 }
+                "ignore" -> {
+                    if (arg.isBlank()) {
+                        mesajEkle(aktifPencere, "** Yoksayılanlar: " +
+                            if (yoksayilanlar.isEmpty()) "(boş)" else yoksayilanlar.joinToString(", "))
+                    } else {
+                        yoksayilanlar.add(arg.substringBefore(" ").lowercase())
+                        mesajEkle(aktifPencere, "** ${arg.substringBefore(" ")} yoksayılıyor")
+                    }
+                }
+                "unignore" -> {
+                    yoksayilanlar.remove(arg.substringBefore(" ").lowercase())
+                    mesajEkle(aktifPencere, "** ${arg.substringBefore(" ")} artık yoksayılmıyor")
+                }
                 else -> hamGonder(komutSatiri)
             }
         }
@@ -545,9 +562,14 @@ class IrcClient(private val scope: CoroutineScope) {
         val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
         val damgali = "[$saat] $satir"
         pencereEkle(pencere)
-        val mevcut = _pencereMesajlari.value[pencere].orEmpty()
-        _pencereMesajlari.value =
-            _pencereMesajlari.value + (pencere to (mevcut + damgali).takeLast(400))
+        var mevcut = _pencereMesajlari.value[pencere].orEmpty()
+        if (mevcut.isEmpty()) {
+            val eski = kayitlar?.getString(pencere, null)
+            if (!eski.isNullOrBlank()) mevcut = eski.lines()
+        }
+        val yeni = (mevcut + damgali).takeLast(400)
+        _pencereMesajlari.value = _pencereMesajlari.value + (pencere to yeni)
+        kayitlar?.edit()?.putString(pencere, yeni.takeLast(200).joinToString("\n"))?.apply()
     }
 
     private fun kullaniciEkle(kanal: String, nick: String) {
