@@ -183,8 +183,14 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
             withStyle(SpanStyle(color = Color(0xFF757575))) { append(satir.substring(0, saatSonu) + " ") }
         }
         when {
-            govde.startsWith("**") -> withStyle(SpanStyle(color = Color(0xFF2F5D7C))) {
-                append(renkliMetin(govde))
+            govde.startsWith("**") -> {
+                val renk = when {
+                    govde.contains("kanalına katıldı") -> Color(0xFFB8860B)
+                    govde.contains("çıktı") || govde.contains("ayrıldı") -> Color(0xFFB03030)
+                    govde.contains("modunu ayarladı") -> Color(0xFF8D6E00)
+                    else -> Color(0xFF2F5D7C)
+                }
+                withStyle(SpanStyle(color = renk)) { append(renkliMetin(govde)) }
             }
             govde.startsWith("(") && govde.contains(") ") -> {
                 val nick = govde.substring(1, govde.indexOf(") "))
@@ -237,6 +243,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
     val okunmamis by client.okunmamis.collectAsState()
     val vurgulu by client.vurgulu.collectAsState()
+    val girisler by client.girisler.collectAsState()
 
     var girisEkrani by remember { mutableStateOf(true) }
     val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
@@ -736,7 +743,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         color = when {
                                 pencere == aktifPencere -> Color.White
                                 vurgulu.contains(pencere) -> Color(0xFF76FF03)
-                                okunmamis.contains(pencere) -> Color(0xFFFF8A50)
+                                okunmamis.contains(pencere) -> Color(0xFFBCAAA4)
+                                girisler.contains(pencere) -> Color(0xFFFFC107)
                                 else -> Color.White
                             })
                     Spacer(modifier = Modifier.height(4.dp))
@@ -805,7 +813,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     val uyeler = kanalKullanicilari[aktifPencere].orEmpty()
                         .map { it.trimStart('~', '&', '@', '%', '+') }
                         .sortedBy { it.lowercase() }
-                    val sonKelime = yazilanMesaj.substringAfterLast(' ')
+                    val sonKelime = yazilanMesaj.trimEnd().substringAfterLast(' ')
                     val onEk = if (tabOnEk.isNotBlank() &&
                         uyeler.any { it.equals(sonKelime.removeSuffix(":"), true) }) tabOnEk
                         else sonKelime
@@ -814,7 +822,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         val secilen = eslesen[tabSira % eslesen.size]
                         tabOnEk = onEk
                         tabSira++
-                        val onceki = yazilanMesaj.removeSuffix(sonKelime)
+                        val onceki = yazilanMesaj.trimEnd().removeSuffix(sonKelime)
                         yazilanMesaj = onceki + secilen + if (onceki.isBlank()) ": " else " "
                     }
                 }.padding(horizontal = 6.dp, vertical = 8.dp))
