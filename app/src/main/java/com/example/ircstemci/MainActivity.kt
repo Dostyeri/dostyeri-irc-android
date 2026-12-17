@@ -288,7 +288,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var bildirimlerAcik by remember { mutableStateOf(prefs.getBoolean("bildirimler", true)) }
     var girisCikisGoster by remember { mutableStateOf(true) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
-    var yazilanMesaj by remember { mutableStateOf("") }
+    var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     var menuAcik by remember { mutableStateOf(false) }
     var kullanicilarAcik by remember { mutableStateOf(false) }
@@ -304,6 +304,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         !(prefs.getString("kilitSifre", "") ?: "").isBlank()) }
     var girilenKilit by remember { mutableStateOf("") }
     var yeniKilit by remember { mutableStateOf("") }
+    val yasamDongusu = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(yasamDongusu, kilitAcik, kilitSifre) {
+        val gozlemci = androidx.lifecycle.LifecycleEventObserver { _, olay ->
+            if (olay == androidx.lifecycle.Lifecycle.Event.ON_STOP &&
+                kilitAcik && kilitSifre.isNotBlank()) kilitli = true
+        }
+        yasamDongusu.addObserver(gozlemci)
+        onDispose { yasamDongusu.removeObserver(gozlemci) }
+    }
     var saatGoster by remember { mutableStateOf(true) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
@@ -611,7 +620,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     item { Button(onClick = {
                         if (yeniKilit.isNotBlank()) {
                             kilitSifre = yeniKilit
-                            prefs.edit().putString("kilitSifre", yeniKilit).apply()
+                            kilitAcik = true
+                            prefs.edit().putString("kilitSifre", yeniKilit)
+                                .putBoolean("kilitAcik", true).apply()
                             yeniKilit = ""
                         }
                     }) { Text("Şifreyi Kaydet") } }
@@ -1041,7 +1052,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     val uyeler = kanalKullanicilari[aktifPencere].orEmpty()
                         .map { it.trimStart('~', '&', '@', '%', '+') }
                         .sortedBy { it.lowercase() }
-                    val sonKelime = yazilanMesaj.trimEnd().substringAfterLast(' ')
+                    val sonKelime = yazilanMesaj.text.trimEnd().substringAfterLast(' ')
                     val onEk = if (tabOnEk.isNotBlank() &&
                         uyeler.any { it.equals(sonKelime.removeSuffix(":"), true) }) tabOnEk
                         else sonKelime
@@ -1050,8 +1061,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         val secilen = eslesen[tabSira % eslesen.size]
                         tabOnEk = onEk
                         tabSira++
-                        val onceki = yazilanMesaj.trimEnd().removeSuffix(sonKelime)
-                        yazilanMesaj = onceki + secilen + if (onceki.isBlank()) ": " else " "
+                        val onceki = yazilanMesaj.text.trimEnd().removeSuffix(sonKelime)
+                        val yeniMetin = onceki + secilen + if (onceki.isBlank()) ": " else " "
+                        yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 6.dp, vertical = 8.dp))
             OutlinedTextField(
@@ -1082,8 +1094,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         arka != null -> "\u000301," + arka.toString().padStart(2, '0')
                         else -> ""
                     }
-                    client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj)
-                    yazilanMesaj = ""
+                    client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj.text)
+                    yazilanMesaj = TextFieldValue("")
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
     }
