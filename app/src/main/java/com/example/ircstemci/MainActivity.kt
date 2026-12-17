@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.PowerManager
 import android.app.Notification
 import android.app.PendingIntent
@@ -227,6 +229,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var sunucuPort by remember { mutableStateOf("6667") }
     var sunucuSifre by remember { mutableStateOf("") }
     var nickServSifre by remember { mutableStateOf("") }
+    var operSifre by remember { mutableStateOf("") }
+    var radyoCaliyor by remember { mutableStateOf(false) }
+    var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var ozelKomutlar by remember { mutableStateOf("") }
     var otoKanallar by remember { mutableStateOf("#Sohbet") }
     var sslKullan by remember { mutableStateOf(false) }
@@ -249,6 +254,37 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var paletAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
+
+    fun radyoAc() {
+        if (radyoCaliyor) return
+        radyoCaliyor = true
+        Thread {
+            try {
+                val pls = java.net.URL("http://dinle.dostfm.org:8948/listen.pls")
+                    .openStream().bufferedReader().readText()
+                val yayin = pls.lines().firstOrNull { it.startsWith("File1=") }
+                    ?.removePrefix("File1=")?.trim()
+                    ?: "http://dinle.dostfm.org:8948/"
+                val player = MediaPlayer()
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                )
+                player.setDataSource(yayin)
+                player.setOnPreparedListener { it.start() }
+                player.prepareAsync()
+                radyoPlayer = player
+            } catch (_: Exception) {
+                radyoCaliyor = false
+            }
+        }.start()
+    }
+    fun radyoKapat() {
+        try { radyoPlayer?.stop(); radyoPlayer?.release() } catch (_: Exception) { }
+        radyoPlayer = null
+        radyoCaliyor = false
+    }
 
     LaunchedEffect(pencereler) {
         if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
@@ -432,6 +468,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan) { sslKullan = it } }
                 item { AyarBaslik("Kimlik doğrulama") }
                 item { AyarAlan("NickServ şifresi", nickServSifre) { nickServSifre = it } }
+                item { AyarAlan("Oper şifresi", operSifre) { operSifre = it } }
                 item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar) { ozelKomutlar = it } }
                 item { AyarBaslik("Kanallar") }
                 item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar) { otoKanallar = it } }
@@ -522,9 +559,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             useTls = sslKullan,
                             sunucuSifresi = sunucuSifre,
                             nickServSifresi = nickServSifre,
-                            ozelKomutlar = ozelKomutlar
+                            ozelKomutlar = ozelKomutlar,
+                            operSifresi = operSifre
                         )
                         girisEkrani = false
+                        radyoAc()
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
@@ -553,6 +592,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("⋮", color = Color.White, fontSize = 26.sp,
                     modifier = Modifier.clickable { menuAcik = true }.padding(horizontal = 12.dp, vertical = 6.dp))
                 DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
+                    DropdownMenuItem(text = { Text(if (radyoCaliyor) "Radyo Kapat" else "Radyo Aç") }, onClick = {
+                        if (radyoCaliyor) radyoKapat() else radyoAc(); menuAcik = false
+                    })
                     DropdownMenuItem(text = { Text("Kullanıcılar") }, onClick = {
                         kullanicilarAcik = !kullanicilarAcik; menuAcik = false
                     })
