@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.Image
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -746,15 +747,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         if (sethBanner) {
             val gecis = rememberInfiniteTransition(label = "kayan")
             val kayma by gecis.animateFloat(
-                initialValue = 400f, targetValue = -400f,
+                initialValue = 1200f, targetValue = -900f,
                 animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
                 label = "kayma"
             )
-            Box(modifier = Modifier.fillMaxWidth().background(Color(0xFF7F0000))
-                .padding(vertical = 4.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(30.dp)
+                .background(Color(0xFF7F0000)),
+                contentAlignment = Alignment.CenterStart) {
                 Text("★ DostyeriRC Yapımcısı Seth Online ★",
                     color = Color.Yellow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                    modifier = Modifier.padding(start = kayma.coerceAtLeast(0f).dp))
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.offset { IntOffset(kayma.toInt(), 0) })
             }
         }
         // Mesajlar + kullanıcılar
