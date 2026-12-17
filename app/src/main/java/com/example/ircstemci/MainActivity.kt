@@ -1,6 +1,16 @@
 package com.example.ircstemci
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -185,6 +195,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var hakkindaAcik by remember { mutableStateOf(false) }
     var ayarlarAcik by remember { mutableStateOf(false) }
     var saatGoster by remember { mutableStateOf(true) }
+    val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
+    var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
 
@@ -198,6 +210,38 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
     LaunchedEffect(aktifMesajlar.size, aktifPencere) {
         if (aktifMesajlar.isNotEmpty()) listState.animateScrollToItem(aktifMesajlar.size - 1)
+    }
+
+    val sonOzel by client.sonOzelMesaj.collectAsState()
+    LaunchedEffect(sonOzel, geceModu) {
+        val mesaj = sonOzel
+        if (mesaj != null && !geceModu) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel("mesajlar", "Mesajlar", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val acIntent = PendingIntent.getActivity(
+                context, 0, Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val bildirim = Notification.Builder(context, "mesajlar")
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(mesaj.first)
+                .setContentText(mesaj.second)
+                .setContentIntent(acIntent)
+                .setAutoCancel(true)
+                .build()
+            try { nm.notify(mesaj.first.hashCode(), bildirim) } catch (_: SecurityException) { }
+        }
+    }
+    LaunchedEffect(geceModu) {
+        if (geceModu) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val kilit = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DostyeriRC:gece")
+            kilit.acquire(12 * 60 * 60 * 1000L)
+        }
     }
 
     if (seciliKullanici != null) {
@@ -278,6 +322,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Gece modu (gizli, bildirimsiz)", modifier = Modifier.weight(1f))
+                        Switch(checked = geceModu, onCheckedChange = { acik ->
+                            geceModu = acik
+                            prefs.edit().putBoolean("gece", acik).apply()
+                            val pm2 = context.packageManager
+                            pm2.setComponentEnabledSetting(
+                                ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
+                                if (acik) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                PackageManager.DONT_KILL_APP
+                            )
+                            pm2.setComponentEnabledSetting(
+                                ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
+                                if (acik) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Mesajlarda saat göster", modifier = Modifier.weight(1f))
                         Switch(checked = saatGoster, onCheckedChange = { saatGoster = it })
                     }
@@ -297,9 +361,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     if (girisEkrani) {
-        Column(modifier = modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(Mavi)
+                modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -320,6 +384,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 onClick = {
                     if (nick.isNotBlank()) {
                         aktifPencere = "Sunucu"
+                        if (!geceModu && Build.VERSION.SDK_INT >= 33) {
+                            (context as? Activity)?.requestPermissions(
+                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
+                            )
+                        }
                         client.baglan(nick = nick)
                         girisEkrani = false
                     }
@@ -332,10 +401,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White)) {
         // Üst bar
         Row(
-            modifier = Modifier.fillMaxWidth().background(Mavi)
+            modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)
                 .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -374,7 +443,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         }
         // Kanal sekmeleri
-        LazyRow(modifier = Modifier.fillMaxWidth().background(Mavi)) {
+        LazyRow(modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else Mavi)) {
             items(pencereler) { pencere ->
                 Column(
                     modifier = Modifier.clickable { aktifPencere = pencere }
@@ -398,14 +467,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster), fontSize = yaziBoyutu.sp,
+                    Text(mesajMetni(satir, saatGoster), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.padding(vertical = 2.dp))
                 }
             }
             if (kullanicilarAcik && aktifKullanicilar.isNotEmpty()) {
                 LazyColumn(
                     modifier = Modifier.width(170.dp).fillMaxHeight()
-                        .background(Color(0xFFF5F5F5)).padding(6.dp)
+                        .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5)).padding(6.dp)
                 ) {
                     items(aktifKullanicilar) { uye ->
                         Text(uye, fontSize = 16.sp,
