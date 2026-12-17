@@ -231,6 +231,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val pencereler by client.pencereler.collectAsState()
     val pencereMesajlari by client.pencereMesajlari.collectAsState()
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
+    val okunmamis by client.okunmamis.collectAsState()
+    val vurgulu by client.vurgulu.collectAsState()
 
     var girisEkrani by remember { mutableStateOf(true) }
     var nick by remember { mutableStateOf(DostYeriVarsayilan.VARSAYILAN_NICK) }
@@ -295,6 +297,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         radyoCaliyor = false
     }
 
+    LaunchedEffect(aktifPencere) { client.pencereOkundu(aktifPencere) }
     LaunchedEffect(pencereler) {
         if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
             aktifPencere = pencereler.last()
@@ -636,9 +639,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(pencere, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                        color = if (pencere == aktifPencere) Color.White
-                            else nickRenkleri[kotlin.math.abs(pencere.lowercase().hashCode()) % nickRenkleri.size]
-                                .copy(red = 1f, green = 0.85f, blue = 0.4f))
+                        color = when {
+                                pencere == aktifPencere -> Color.White
+                                vurgulu.contains(pencere) -> Color(0xFF76FF03)
+                                okunmamis.contains(pencere) -> Color(0xFFFF8A50)
+                                else -> Color.White
+                            })
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
                         .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
