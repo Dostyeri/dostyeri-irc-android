@@ -31,10 +31,13 @@ object DostYeriVarsayilan {
     const val VARSAYILAN_KANAL = "#Sohbet"
 }
 
+object IrcClientTutucu { var ornek: IrcClient? = null }
+
 class IrcClient(private val scope: CoroutineScope, private val context: android.content.Context? = null) {
     private val yoksayilanlar = mutableSetOf<String>()
     private val kayitlar = context?.getSharedPreferences("sohbet_kaydi", android.content.Context.MODE_PRIVATE)
 
+    @Volatile var bagliMi: Boolean = false
     private val _baglantiDurumu = MutableStateFlow("Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})")
     val baglantiDurumu: StateFlow<String> = _baglantiDurumu.asStateFlow()
 
@@ -126,6 +129,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
                 pencereEkle("Sunucu")
                 mesajEkle("Sunucu", "*** $hedefHost:$port (${if (useTls) "TLS" else "TCP"}) bağlandı.")
+                bagliMi = true
                 _baglantiDurumu.value = "Bağlandı ($aktifNick)"
 
                 if (sunucuSifresi.isNotBlank()) hamGonder("PASS $sunucuSifresi")
@@ -166,6 +170,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             } catch (e: Exception) {
                 mesajEkle("Sunucu", "*** Bağlantı hatası: ${e.localizedMessage ?: e.message}")
             } finally {
+                bagliMi = false
                 _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
                 if (bagliKal) {
