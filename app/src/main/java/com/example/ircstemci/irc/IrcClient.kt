@@ -127,6 +127,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
                 yeniSocket.keepAlive = true
                 yeniSocket.tcpNoDelay = true
+                yeniSocket.soTimeout = 180_000
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
@@ -165,7 +166,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 scope.launch(Dispatchers.IO) {
                     while (yeniSocket.isConnected && !yeniSocket.isClosed) {
                         hamGonder("PING ${System.currentTimeMillis()}")
-                        kotlinx.coroutines.delay(10_000)
+                        kotlinx.coroutines.delay(45_000)
                     }
                 }
 
@@ -534,13 +535,17 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
+    private val yazmaKilidi = Any()
     fun hamGonder(komut: String) {
         try {
             val w = writer ?: return
-            w.write("$komut\r\n")
-            w.flush()
+            synchronized(yazmaKilidi) {
+                w.write("$komut\r\n")
+                w.flush()
+            }
         } catch (e: Exception) {
             mesajEkle("Sunucu", "*** Gönderim hatası: ${e.localizedMessage ?: e.message}")
+            try { socket?.close() } catch (_: Exception) { }
         }
     }
 
