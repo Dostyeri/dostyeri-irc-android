@@ -782,7 +782,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     modifier = Modifier.offset { IntOffset(kayma.toInt(), 0) })
             }
         }
-        }
         // Mesajlar + kullanıcılar
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
