@@ -7,9 +7,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.BufferedReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.BufferedWriter
-import java.io.InputStreamReader
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -73,8 +77,8 @@ class IrcClient(private val scope: CoroutineScope) {
                 }
                 socket = yeniSocket
 
-                val reader = BufferedReader(InputStreamReader(yeniSocket.getInputStream(), Charsets.UTF_8))
-                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charsets.UTF_8))
+                val reader = BufferedInputStream(yeniSocket.getInputStream())
+                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charset.forName("windows-1254")))
                 writer = yeniWriter
 
                 pencereEkle("Sunucu")
@@ -88,9 +92,8 @@ class IrcClient(private val scope: CoroutineScope) {
                     kanalaKatil(ilkKanal)
                 }
 
-                var satir: String?
                 while (yeniSocket.isConnected && !yeniSocket.isClosed) {
-                    satir = reader.readLine() ?: break
+                    val satir = satirOku(reader) ?: break
                     satiriIsle(satir)
                 }
             } catch (e: Exception) {
@@ -120,6 +123,54 @@ class IrcClient(private val scope: CoroutineScope) {
         }
     }
 
+
+    // Sunucu Türkçe karakterleri windows-1254 ile gönderebilir; UTF-8 değilse ona düş.
+    private fun satirOku(girdi: BufferedInputStream): String? {
+        val tampon = ByteArrayOutputStream()
+        var b = girdi.read()
+        if (b == -1) return null
+        while (b != -1 && b != '\n'.code) {
+            if (b != '\r'.code) tampon.write(b)
+            b = girdi.read()
+        }
+        val baytlar = tampon.toByteArray()
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(baytlar)).toString()
+        } catch (e: CharacterCodingException) {
+            String(baytlar, Charset.forName("windows-1254"))
+        }
+    }
+
+    private fun temizNick(ham: String): String =
+        ham.trim().trimStart('~', '&', '@', '%', '+')
+
+    private fun yetkiSirasi(ham: String): Int = when {
+        ham.startsWith("~") -> 0
+        ham.startsWith("&") -> 1
+        ham.startsWith("@") -> 2
+        ham.startsWith("%") -> 3
+        ham.startsWith("+") -> 4
+        else -> 5
+    }
+
+    // Aynı nick tek satırda, en yüksek yetkisiyle; yetkiye göre, içinde alfabetik.
+    private fun kullanicilariSirala(liste: List<String>): List<String> {
+        val enIyi = linkedMapOf<String, String>()
+        for (ham in liste) {
+            val anahtar = temizNick(ham).lowercase()
+            if (anahtar.isBlank()) continue
+            val mevcut = enIyi[anahtar]
+            if (mevcut == null || yetkiSirasi(ham) < yetkiSirasi(mevcut)) enIyi[anahtar] = ham
+        }
+        return enIyi.values.sortedWith(
+            compareBy<String> { yetkiSirasi(it) }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { temizNick(it) }
+        )
+    }
+
     private fun satiriIsle(satir: String) {
         if (satir.startsWith("PING")) {
             val payload = satir.removePrefix("PING").trim()
@@ -143,16 +194,16 @@ class IrcClient(private val scope: CoroutineScope) {
         }
 
         if (satir.contains(" 353 ")) {
-            val kanalKismi = satir.substringAfter(" 353 ")
-            val kanal = kanalKismi.substringAfter("= ", missingDelimiterValue = kanalKismi.substringAfter("* ", missingDelimiterValue = ""))
-                .substringBefore(" :")
-                .trim()
+            // :sunucu 353 nick = #kanal :~kurucu &yonetici @op %halfop +voice uye
+            val kanal = satir.substringAfter(" 353 ").split(" ")
+                .firstOrNull { it.startsWith("#") || it.startsWith("&") } ?: ""
             val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
             if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
                 val yeniUyeler = uyelerStr.split(" ").filter { it.isNotBlank() }
                 scope.launch(Dispatchers.Main) {
                     val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
-                    _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to (mevcut + yeniUyeler).distinct())
+                    _kanalKullanicilari.value = _kanalKullanicilari.value +
+                        (kanal to kullanicilariSirala(mevcut + yeniUyeler))
                 }
             }
             return
@@ -251,8 +302,17 @@ class IrcClient(private val scope: CoroutineScope) {
             "PV" -> ozelPencereAc(temizNick)
             "Whois" -> scope.launch(Dispatchers.IO) { hamGonder("WHOIS $temizNick") }
             "Kick" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("KICK $kanal $temizNick :Kick") }
+            "Kick/ban" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) {
+                hamGonder("MODE $kanal +b $temizNick!*@*")
+                hamGonder("KICK $kanal $temizNick :Kick/ban")
+            }
+            "Ping" -> scope.launch(Dispatchers.IO) { hamGonder("PING $temizNick") }
             "Op ver (+o)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +o $temizNick") }
+            "Halfop ver (+h)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +h $temizNick") }
             "Voice ver (+v)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +v $temizNick") }
+            "Op al (-o)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -o $temizNick") }
+            "Halfop al (-h)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -h $temizNick") }
+            "Voice al (-v)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -v $temizNick") }
         }
     }
 
@@ -304,9 +364,7 @@ class IrcClient(private val scope: CoroutineScope) {
                 it.removePrefix("~").removePrefix("&").removePrefix("@").removePrefix("%").removePrefix("+")
                     .equals(nick, ignoreCase = true)
             }
-            if (!varMi) {
-                _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to (mevcut + nick))
-            }
+            _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to kullanicilariSirala(mevcut + nick))
         }
     }
 
