@@ -68,6 +68,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     val globalMesaj: StateFlow<Pair<Int, String>?> = _globalMesaj.asStateFlow()
     private var globalSayac = 0
     private val sonNamesZamani = mutableMapOf<String, Long>()
+    private val sonKayitZamani = mutableMapOf<String, Long>()
     @Volatile private var sethBildirildi = false
 
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
@@ -645,7 +646,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
         val yeni = (mevcut + damgali).takeLast(400)
         _pencereMesajlari.value = _pencereMesajlari.value + (pencere to yeni)
-        kayitlar?.edit()?.putString(pencere, yeni.takeLast(200).joinToString("\n"))?.apply()
+        val simdiKayit = System.currentTimeMillis()
+        if (simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
+            sonKayitZamani[pencere] = simdiKayit
+            kayitlar?.edit()?.putString(pencere, yeni.takeLast(200).joinToString("\n"))?.apply()
+        }
     }
 
     private fun kullaniciEkle(kanal: String, nick: String) {
