@@ -317,6 +317,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
     var guncellemeBaglanti by remember { mutableStateOf("") }
+    var nickSifreKutusu by remember { mutableStateOf(false) }
+    var girilenNickSifre by remember { mutableStateOf("") }
     var ayarlarAcik by remember { mutableStateOf(false) }
     var ayarKategori by remember { mutableStateOf("secim") }
     var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
@@ -357,7 +359,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 2) {
+            if (surum > 3) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -431,6 +433,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val sethSayac by client.sethOnline.collectAsState()
     var sethBanner by remember { mutableStateOf(false) }
     val globalMesaj by client.globalMesaj.collectAsState()
+    val nickSifreIstegi by client.nickSifreIstegi.collectAsState()
+    LaunchedEffect(nickSifreIstegi) {
+        if (nickSifreIstegi > 0 && nickServSifre.isBlank()) nickSifreKutusu = true
+    }
     var globalBanner by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(globalMesaj) {
         val gm = globalMesaj
@@ -586,6 +592,23 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
 
+    if (nickSifreKutusu) {
+        AlertDialog(onDismissRequest = { nickSifreKutusu = false },
+            title = { Text("Kayıtlı nick") },
+            text = { Column {
+                Text("Bu nick kayıtlı bir nicktir, lütfen şifrenizi girin.")
+                OutlinedTextField(value = girilenNickSifre,
+                    onValueChange = { girilenNickSifre = it },
+                    label = { Text("Nick şifresi") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            } },
+            confirmButton = { TextButton(onClick = {
+                client.nickSifresiGonder(girilenNickSifre)
+                nickServSifre = girilenNickSifre
+                girilenNickSifre = ""; nickSifreKutusu = false
+            }) { Text("Gönder") } },
+            dismissButton = { TextButton(onClick = { nickSifreKutusu = false }) { Text("Sonra") } })
+    }
     if (guncellemeBaglanti.isNotBlank()) {
         AlertDialog(onDismissRequest = { guncellemeBaglanti = "" },
             title = { Text("Yeni sürüm var") },
