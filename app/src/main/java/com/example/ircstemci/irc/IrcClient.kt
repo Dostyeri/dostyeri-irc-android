@@ -45,6 +45,9 @@ class IrcClient(private val scope: CoroutineScope) {
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
 
+    private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
+    val sonOzelMesaj: StateFlow<Pair<String, String>?> = _sonOzelMesaj.asStateFlow()
+
     private val _pingMs = MutableStateFlow<Long?>(null)
     val pingMs: StateFlow<Long?> = _pingMs.asStateFlow()
 
@@ -225,6 +228,7 @@ class IrcClient(private val scope: CoroutineScope) {
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
 
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else hedef
+            if (pencere == gonderen) _sonOzelMesaj.value = gonderen to metin
             pencereEkle(pencere)
             mesajEkle(pencere, "($gonderen) $metin")
             return
