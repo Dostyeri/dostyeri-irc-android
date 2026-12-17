@@ -334,7 +334,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         onDispose { yasamDongusu.removeObserver(gozlemci) }
     }
     var saatGoster by remember { mutableStateOf(true) }
-    var yaziBoyutu by remember { mutableStateOf(16) }
+    var yaziBoyutu by remember { mutableStateOf(prefs.getInt("yaziBoyutu", 13)) }
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
     var emojiAcik by remember { mutableStateOf(false) }
@@ -724,8 +724,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                         Text("Yazı tipi boyutu: $yaziBoyutu", modifier = Modifier.weight(1f),
                             color = if (geceModu) Color.White else Color.Black, fontSize = 17.sp)
-                        TextButton(onClick = { if (yaziBoyutu > 12) yaziBoyutu-- }) { Text("A-") }
-                        TextButton(onClick = { if (yaziBoyutu < 22) yaziBoyutu++ }) { Text("A+") }
+                        TextButton(onClick = { if (yaziBoyutu > 10) { yaziBoyutu--; prefs.edit().putInt("yaziBoyutu", yaziBoyutu).apply() } }) { Text("A-") }
+                        TextButton(onClick = { if (yaziBoyutu < 22) { yaziBoyutu++; prefs.edit().putInt("yaziBoyutu", yaziBoyutu).apply() } }) { Text("A+") }
                     }
                 }
                 }
