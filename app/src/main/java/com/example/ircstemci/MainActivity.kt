@@ -188,6 +188,28 @@ fun mesajMetni(satir: String, saatGoster: Boolean): AnnotatedString {
 }
 
 @Composable
+fun AyarBaslik(metin: String) {
+    Text(metin, color = Pembe, fontWeight = FontWeight.Bold, fontSize = 17.sp,
+        modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
+}
+
+@Composable
+fun AyarAlan(etiket: String, deger: String, degisti: (String) -> Unit) {
+    OutlinedTextField(value = deger, onValueChange = degisti,
+        label = { Text(etiket) }, singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+}
+
+@Composable
+fun AyarAnahtar(etiket: String, deger: Boolean, degisti: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Text(etiket, modifier = Modifier.weight(1f), fontSize = 17.sp)
+        Switch(checked = deger, onCheckedChange = degisti)
+    }
+}
+
+@Composable
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val client = remember { IrcClient(scope) }
@@ -201,6 +223,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
 
     var girisEkrani by remember { mutableStateOf(true) }
     var nick by remember { mutableStateOf(DostYeriVarsayilan.VARSAYILAN_NICK) }
+    var sunucuAdres by remember { mutableStateOf(DostYeriVarsayilan.HOST) }
+    var sunucuPort by remember { mutableStateOf("6667") }
+    var sunucuSifre by remember { mutableStateOf("") }
+    var nickServSifre by remember { mutableStateOf("") }
+    var ozelKomutlar by remember { mutableStateOf("") }
+    var otoKanallar by remember { mutableStateOf("#Sohbet") }
+    var sslKullan by remember { mutableStateOf(false) }
+    var titresim by remember { mutableStateOf(true) }
+    var girisCikisGoster by remember { mutableStateOf(true) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
     var yazilanMesaj by remember { mutableStateOf("") }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
@@ -381,13 +412,38 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     if (ayarlarAcik) {
-        AlertDialog(
-            onDismissRequest = { ayarlarAcik = false },
-            title = { Text("Ayarlar") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Gece modu (gizli, bildirimsiz)", modifier = Modifier.weight(1f))
+        Column(modifier = modifier.fillMaxSize()
+            .background(if (geceModu) Color.Black else Color.White)) {
+            Row(modifier = Modifier.fillMaxWidth()
+                .background(if (geceModu) Color(0xFF10222E) else Mavi)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("←", color = Color.White, fontSize = 24.sp,
+                    modifier = Modifier.clickable { ayarlarAcik = false }.padding(end = 16.dp))
+                Text("DostyeriRC", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                item { AyarBaslik("Takma isim") }
+                item { AyarAlan("Takma isim", nick) { nick = it } }
+                item { AyarBaslik("Sunucular") }
+                item { AyarAlan("Adres", sunucuAdres) { sunucuAdres = it } }
+                item { AyarAlan("Port", sunucuPort) { sunucuPort = it.filter { c -> c.isDigit() } } }
+                item { AyarAlan("Şifre (sunucu)", sunucuSifre) { sunucuSifre = it } }
+                item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan) { sslKullan = it } }
+                item { AyarBaslik("Kimlik doğrulama") }
+                item { AyarAlan("NickServ şifresi", nickServSifre) { nickServSifre = it } }
+                item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar) { ozelKomutlar = it } }
+                item { AyarBaslik("Kanallar") }
+                item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar) { otoKanallar = it } }
+                item { AyarBaslik("IRC") }
+                item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster) { girisCikisGoster = it } }
+                item { AyarAnahtar("Zaman damgası göster", saatGoster) { saatGoster = it } }
+                item { AyarBaslik("Ayarlar") }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Text("Gece modu (gizli, bildirimsiz)", modifier = Modifier.weight(1f),
+                            color = if (geceModu) Color.White else Color.Black, fontSize = 17.sp)
                         Switch(checked = geceModu, onCheckedChange = { acik ->
                             geceModu = acik
                             prefs.edit().putBoolean("gece", acik).apply()
@@ -396,33 +452,37 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
                                 if (acik) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                                 else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                                PackageManager.DONT_KILL_APP
-                            )
+                                PackageManager.DONT_KILL_APP)
                             pm2.setComponentEnabledSetting(
                                 ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
                                 if (acik) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                                 else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                                PackageManager.DONT_KILL_APP
-                            )
+                                PackageManager.DONT_KILL_APP)
                         })
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Mesajlarda saat göster", modifier = Modifier.weight(1f))
-                        Switch(checked = saatGoster, onCheckedChange = { saatGoster = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Kullanıcı listesi açık", modifier = Modifier.weight(1f))
-                        Switch(checked = kullanicilarAcik, onCheckedChange = { kullanicilarAcik = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Yazı boyutu: $yaziBoyutu", modifier = Modifier.weight(1f))
+                }
+                item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik) { kullanicilarAcik = it } }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Text("Yazı tipi boyutu: $yaziBoyutu", modifier = Modifier.weight(1f),
+                            color = if (geceModu) Color.White else Color.Black, fontSize = 17.sp)
                         TextButton(onClick = { if (yaziBoyutu > 12) yaziBoyutu-- }) { Text("A-") }
                         TextButton(onClick = { if (yaziBoyutu < 22) yaziBoyutu++ }) { Text("A+") }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { ayarlarAcik = false }) { Text("Kapat") } }
-        )
+                item { AyarBaslik("Bildirimler") }
+                item { AyarAnahtar("Titreşim", titresim) { titresim = it } }
+                item { AyarBaslik("Ağ") }
+                item { Text("Otomatik yeniden bağlanma açık", fontSize = 17.sp,
+                    color = if (geceModu) Color.White else Color.Black,
+                    modifier = Modifier.padding(vertical = 10.dp)) }
+                item { AyarBaslik("Dosya transferi") }
+                item { Text("Henüz desteklenmiyor", fontSize = 17.sp, color = Color.Gray,
+                    modifier = Modifier.padding(vertical = 10.dp)) }
+            }
+        }
+        return
     }
 
     if (girisEkrani) {
@@ -454,7 +514,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
                             )
                         }
-                        client.baglan(nick = nick)
+                        client.baglan(
+                            host = sunucuAdres.ifBlank { DostYeriVarsayilan.HOST },
+                            port = sunucuPort.toIntOrNull() ?: 6667,
+                            nick = nick,
+                            ilkKanal = otoKanallar,
+                            useTls = sslKullan,
+                            sunucuSifresi = sunucuSifre,
+                            nickServSifresi = nickServSifre,
+                            ozelKomutlar = ozelKomutlar
+                        )
                         girisEkrani = false
                     }
                 },
