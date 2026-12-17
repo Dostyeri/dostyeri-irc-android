@@ -99,6 +99,13 @@ private val mircRenkleri = listOf(
     Color.Blue, Color(0xFFFF00FF), Color(0xFF7F7F7F), Color(0xFFD2D2D2)
 )
 
+fun mircRengi(kod: Int): Color? = when {
+    kod in 0..15 -> mircRenkleri[kod]
+    kod in 16..98 -> Color.hsl(((kod - 16) * 47 % 360).toFloat(), 0.85f, 0.45f)
+    kod == 99 -> Color.Transparent
+    else -> null
+}
+
 // mIRC renk/kalın kodlarını gerçek renklere çevirir.
 fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
     var i = 0
@@ -122,12 +129,12 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
                 while (i < ham.length && sayi.length < 2 && ham[i].isDigit()) { sayi += ham[i]; i++ }
                 if (sayi.isEmpty()) { on = null; arka = null }
                 else {
-                    on = mircRenkleri.getOrNull(sayi.toInt() % 16)
+                    on = mircRengi(sayi.toInt())
                     if (i < ham.length && ham[i] == ',' && i + 1 < ham.length && ham[i + 1].isDigit()) {
                         i++
                         var arkaSayi = ""
                         while (i < ham.length && arkaSayi.length < 2 && ham[i].isDigit()) { arkaSayi += ham[i]; i++ }
-                        arka = mircRenkleri.getOrNull(arkaSayi.toInt() % 16)
+                        arka = mircRengi(arkaSayi.toInt())
                     }
                 }
             }
