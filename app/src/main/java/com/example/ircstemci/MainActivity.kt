@@ -27,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -310,6 +312,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     var menuAcik by remember { mutableStateOf(false) }
     var kullanicilarAcik by remember { mutableStateOf(false) }
+    var kullaniciGenislik by remember { mutableStateOf(prefs.getInt("kullaniciGenislik", 170)) }
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
@@ -1016,8 +1019,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             }
             if (kullanicilarAcik && aktifKullanicilar.isNotEmpty()) {
+                Box(modifier = Modifier.width(22.dp).fillMaxHeight()
+                    .background(if (geceModu) Color(0xFF333333) else Color(0xFFDDDDDD))
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { prefs.edit().putInt("kullaniciGenislik", kullaniciGenislik).apply() }
+                        ) { _, surukle ->
+                            kullaniciGenislik = (kullaniciGenislik - (surukle / density).toInt())
+                                .coerceIn(80, 260)
+                        }
+                    },
+                    contentAlignment = Alignment.Center) {
+                    Text("⋮", fontSize = 22.sp, color = Color.Gray)
+                }
                 LazyColumn(
-                    modifier = Modifier.width(170.dp).fillMaxHeight()
+                    modifier = Modifier.width(kullaniciGenislik.dp).fillMaxHeight()
                         .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5)).padding(6.dp)
                 ) {
                     items(aktifKullanicilar) { uye ->
