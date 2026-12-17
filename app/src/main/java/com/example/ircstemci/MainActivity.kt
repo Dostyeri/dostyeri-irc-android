@@ -27,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -253,6 +255,7 @@ fun AyarAnahtar(etiket: String, deger: Boolean, gece: Boolean = false, degisti: 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun IrcTamEkran(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
@@ -943,7 +946,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         LazyRow(modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
             items(pencereler) { pencere ->
                 Column(
-                    modifier = Modifier.clickable { aktifPencere = pencere }
+                    modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") { client.pencereKapat(pencere); aktifPencere = "Sunucu" } })
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
