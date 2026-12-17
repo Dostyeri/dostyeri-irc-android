@@ -318,21 +318,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
     var kilitSifre by remember { mutableStateOf(prefs.getString("kilitSifre", "") ?: "") }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
-    var kilitli by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false) &&
+    var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
+    var kilitli by remember { mutableStateOf(
+        (prefs.getBoolean("kilitAcik", false) || prefs.getBoolean("gece", false)) &&
         !(prefs.getString("kilitSifre", "") ?: "").isBlank()) }
     var girilenKilit by remember { mutableStateOf("") }
     var yeniKilit by remember { mutableStateOf("") }
     val yasamDongusu = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(yasamDongusu, kilitAcik, kilitSifre) {
+    androidx.compose.runtime.DisposableEffect(yasamDongusu, kilitAcik, kilitSifre, geceModu) {
         val gozlemci = androidx.lifecycle.LifecycleEventObserver { _, olay ->
             if (olay == androidx.lifecycle.Lifecycle.Event.ON_STOP &&
-                kilitAcik && kilitSifre.isNotBlank()) kilitli = true
+                (kilitAcik || geceModu) && kilitSifre.isNotBlank()) kilitli = true
         }
         yasamDongusu.addObserver(gozlemci)
         onDispose { yasamDongusu.removeObserver(gozlemci) }
     }
     var saatGoster by remember { mutableStateOf(true) }
-    var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var yaziBoyutu by remember { mutableStateOf(16) }
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
