@@ -665,39 +665,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { Text("Renk teması", fontSize = 17.sp,
                     color = if (geceModu) Color.White else Color.Black,
                     modifier = Modifier.padding(vertical = 8.dp)) }
-                item { Text("Uygulama ikonu", fontSize = 17.sp,
-                    color = if (geceModu) Color.White else Color.Black,
-                    modifier = Modifier.padding(vertical = 8.dp)) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 6.dp)) {
-                        listOf("GunduzSimgesi" to "💬", "SimgeYildiz" to "⭐",
-                            "SimgeKalp" to "❤️", "SimgeResim" to "🖼️",
-                            "SimgeMesaj" to "✉️").forEach { (simge, emoji) ->
-                            Text(emoji, fontSize = 30.sp,
-                                modifier = Modifier.clickable {
-                                    val pm3 = context.packageManager
-                                    try {
-                                    listOf("GunduzSimgesi", "SimgeYildiz", "SimgeKalp",
-                                        "SimgeResim", "SimgeMesaj").forEach { ad ->
-                                        pm3.setComponentEnabledSetting(
-                                            ComponentName(context, "com.example.ircstemci.$ad"),
-                                            if (ad == simge)
-                                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                                            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                                            PackageManager.DONT_KILL_APP)
-                                    }
-                                    } catch (_: Exception) { }
-                                }.padding(6.dp))
-                        }
-                    }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 6.dp)) {
-                        listOf(0xFF1479A8, 0xFF2E7D32, 0xFF6A1B9A, 0xFFC62828,
-                            0xFFEF6C00, 0xFF00838F, 0xFF283593, 0xFF4E342E).forEach { kod ->
-                            Box(modifier = Modifier.size(38.dp).background(Color(kod))
+                        modifier = Modifier.padding(vertical = 8.dp)) {
+                        listOf(0xFF1479A8L, 0xFF2E7D32L, 0xFF6A1B9AL, 0xFFC62828L,
+                            0xFFEF6C00L, 0xFF00838FL, 0xFF283593L, 0xFF4E342EL).forEach { kod ->
+                            Box(modifier = Modifier.size(36.dp).background(Color(kod))
                                 .clickable {
                                     temaRengi = Color(kod)
                                     prefs.edit().putLong("temaRengi", kod).apply()
@@ -1056,10 +1029,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.clickable { emojiAcik = true }.padding(6.dp))
             Text("⚡", fontSize = 22.sp,
                 modifier = Modifier.clickable { hazirAcik = true }.padding(6.dp))
-            Text("🔍", fontSize = 20.sp, modifier = Modifier.padding(6.dp))
-            Text("🎤", fontSize = 20.sp, modifier = Modifier.padding(6.dp))
-            Text("⇄", fontSize = 22.sp, color = if (geceModu) Color.White else Color.DarkGray,
-                modifier = Modifier.padding(6.dp))
         }
         if (emojiAcik) {
             AlertDialog(onDismissRequest = { emojiAcik = false },
@@ -1143,7 +1112,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     focusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White,
                     unfocusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White
                 ),
-                modifier = Modifier.weight(1f).height(50.dp)
+                modifier = Modifier.weight(1f).height(42.dp)
             )
             Text("🎨", fontSize = 24.sp,
                 modifier = Modifier.clickable { paletAcik = true }
