@@ -194,7 +194,7 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
                 withStyle(SpanStyle(color = renk)) { append(renkliMetin(govde)) }
             }
             govde.startsWith("* ") -> {
-                withStyle(SpanStyle(color = Color(0xFF6A5ACD), fontStyle = FontStyle.Italic)) {
+                withStyle(SpanStyle(color = Color(0xFF4527A0), fontStyle = FontStyle.Italic)) {
                     append(renkliMetin(govde))
                 }
             }
