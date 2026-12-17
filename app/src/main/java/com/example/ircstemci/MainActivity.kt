@@ -265,6 +265,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var paletAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
+    var tabOnEk by remember { mutableStateOf("") }
+    var tabSira by remember { mutableStateOf(0) }
 
     LaunchedEffect(nick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
         ozelKomutlar, otoKanallar, sslKullan) {
@@ -750,8 +752,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text("🔍", fontSize = 22.sp,
+                modifier = Modifier.clickable {
+                    val uyeler = kanalKullanicilari[aktifPencere].orEmpty()
+                        .map { it.trimStart('~', '&', '@', '%', '+') }
+                        .sortedBy { it.lowercase() }
+                    val sonKelime = yazilanMesaj.substringAfterLast(' ')
+                    val onEk = if (tabOnEk.isNotBlank() &&
+                        uyeler.any { it.equals(sonKelime.removeSuffix(":"), true) }) tabOnEk
+                        else sonKelime
+                    val eslesen = uyeler.filter { it.startsWith(onEk, true) }
+                    if (eslesen.isNotEmpty()) {
+                        val secilen = eslesen[tabSira % eslesen.size]
+                        tabOnEk = onEk
+                        tabSira++
+                        val onceki = yazilanMesaj.removeSuffix(sonKelime)
+                        yazilanMesaj = onceki + secilen + if (onceki.isBlank()) ": " else " "
+                    }
+                }.padding(horizontal = 6.dp, vertical = 8.dp))
             OutlinedTextField(
-                value = yazilanMesaj, onValueChange = { yazilanMesaj = it },
+                value = yazilanMesaj, onValueChange = { yazilanMesaj = it; tabSira = 0 },
                 placeholder = { Text("Bir mesaj girin") }, singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -763,8 +783,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     val on = seciliOnRenk
                     val arka = seciliArkaRenk
                     val renkKodu = when {
-                        on != null && arka != null -> "\u0003$on,$arka"
-                        on != null -> "\u0003$on"
+                        on != null && arka != null ->
+                            "\u0003" + on.toString().padStart(2, '0') + "," +
+                                arka.toString().padStart(2, '0')
+                        on != null -> "\u0003" + on.toString().padStart(2, '0')
+                        arka != null -> "\u000301," + arka.toString().padStart(2, '0')
                         else -> ""
                     }
                     client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj)
