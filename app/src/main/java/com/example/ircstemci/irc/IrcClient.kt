@@ -45,6 +45,15 @@ class IrcClient(private val scope: CoroutineScope) {
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
 
+    private val _okunmamis = MutableStateFlow<Set<String>>(emptySet())
+    val okunmamis: StateFlow<Set<String>> = _okunmamis.asStateFlow()
+    private val _vurgulu = MutableStateFlow<Set<String>>(emptySet())
+    val vurgulu: StateFlow<Set<String>> = _vurgulu.asStateFlow()
+    fun pencereOkundu(pencere: String) {
+        _okunmamis.value = _okunmamis.value - pencere
+        _vurgulu.value = _vurgulu.value - pencere
+    }
+
     private val _sethOnline = MutableStateFlow(0)
     val sethOnline: StateFlow<Int> = _sethOnline.asStateFlow()
     @Volatile private var sethBildirildi = false
@@ -284,6 +293,12 @@ class IrcClient(private val scope: CoroutineScope) {
                 }
             }
             pencereEkle(pencere)
+            if (!gonderen.equals(aktifNick, true)) {
+                _okunmamis.value = _okunmamis.value + pencere
+                if (pencere == gonderen || metin.contains(aktifNick, true)) {
+                    _vurgulu.value = _vurgulu.value + pencere
+                }
+            }
             mesajEkle(pencere, "($gonderen) $metin")
             return
         }
