@@ -64,6 +64,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     private val _sethOnline = MutableStateFlow(0)
     val sethOnline: StateFlow<Int> = _sethOnline.asStateFlow()
+    private val _globalMesaj = MutableStateFlow<Pair<Int, String>?>(null)
+    val globalMesaj: StateFlow<Pair<Int, String>?> = _globalMesaj.asStateFlow()
+    private var globalSayac = 0
     @Volatile private var sethBildirildi = false
 
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
@@ -283,6 +286,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val temizHedef = hedef.trimStart('+', '@', '%')
             val pencere = if (temizHedef.startsWith("#")) temizHedef else "Sunucu"
             mesajEkle(pencere, "-$gonderen- $metin")
+            if (gonderen.equals("Global", true)) {
+                globalSayac++
+                _globalMesaj.value = globalSayac to metin
+            }
             return
         }
         if (satir.startsWith(":") && satir.contains(" MODE ")) {
