@@ -637,17 +637,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(durum, style = MaterialTheme.typography.bodyMedium)
             Spacer(modifier = Modifier.height(24.dp))
-            Text("Bir sunucu seçin", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold)
-            Text("DostYeri.Org", fontSize = 18.sp,
-                color = if (sunucuAdres.contains("dostyeri", true)) Mavi else Color.Gray,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp)
-                    .clickable { sunucuAdres = DostYeriVarsayilan.HOST })
-            Text("Diğer...", fontSize = 18.sp, color = Color.Gray,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 10.dp)
-                    .clickable { girilenSunucu = ""; sunucuDialog = true })
+            Text("Farklı bir sunucuya bağlan", fontSize = 17.sp, color = Mavi,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { girilenSunucu = ""; sunucuDialog = true }
+                    .padding(vertical = 8.dp))
             if (!sunucuAdres.contains("dostyeri", true)) {
-                Text(sunucuAdres, fontSize = 16.sp, color = Mavi)
+                Text("Seçilen sunucu: $sunucuAdres", fontSize = 15.sp, color = Color.Gray)
+                Text("DostYeri.Org'a dön", fontSize = 15.sp, color = Mavi,
+                    modifier = Modifier.clickable { sunucuAdres = DostYeriVarsayilan.HOST }
+                        .padding(vertical = 4.dp))
             }
             Spacer(modifier = Modifier.height(24.dp))
             Column(
