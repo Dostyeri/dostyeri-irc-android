@@ -42,6 +42,54 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name=".SimgeYildiz"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@android:drawable/ic_star_big_on"
+            android:label="DostyeriRC"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".SimgeKalp"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_myplaces"
+            android:label="DostyeriRC"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".SimgeResim"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_gallery"
+            android:label="DostyeriRC"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".SimgeMesaj"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@android:drawable/ic_dialog_email"
+            android:label="DostyeriRC"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
             <service
             android:name=".BaglantiServisi"
             android:exported="false"
