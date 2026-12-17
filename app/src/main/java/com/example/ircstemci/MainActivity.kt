@@ -171,7 +171,7 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
     val vurgula = kendiNick.isNotBlank() && govde.contains(kendiNick, ignoreCase = true) &&
-        !govde.startsWith("($kendiNick)") && !govde.contains("+$kendiNick)")
+        !govde.startsWith("($kendiNick)") && !govde.startsWith("**")
     return buildAnnotatedString {
         if (vurgula) {
             withStyle(SpanStyle(background = Color(0xFFFFF59D), color = Color(0xFFB71C1C),
@@ -188,7 +188,7 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
                 val renk = when {
                     govde.contains("kanalına katıldı") -> Color(0xFFB8860B)
                     govde.contains("çıktı") || govde.contains("ayrıldı") -> Color(0xFFB03030)
-                    govde.contains("modunu ayarladı") -> Color(0xFF8D6E00)
+                    govde.contains("modunu ayarladı") -> Color(0xFF2E7D32)
                     else -> Color(0xFF2F5D7C)
                 }
                 withStyle(SpanStyle(color = renk)) { append(renkliMetin(govde)) }
