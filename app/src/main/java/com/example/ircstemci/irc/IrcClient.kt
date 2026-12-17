@@ -112,6 +112,7 @@ class IrcClient(private val scope: CoroutineScope) {
                     tcpSocket
                 }
                 yeniSocket.keepAlive = true
+                yeniSocket.tcpNoDelay = true
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
@@ -149,7 +150,7 @@ class IrcClient(private val scope: CoroutineScope) {
                 scope.launch(Dispatchers.IO) {
                     while (yeniSocket.isConnected && !yeniSocket.isClosed) {
                         hamGonder("PING :${System.currentTimeMillis()}")
-                        kotlinx.coroutines.delay(30_000)
+                        kotlinx.coroutines.delay(20_000)
                     }
                 }
 
@@ -165,7 +166,7 @@ class IrcClient(private val scope: CoroutineScope) {
                 if (bagliKal) {
                     mesajEkle("Sunucu", "*** 5 saniye içinde yeniden bağlanılıyor...")
                     scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(5_000)
+                        kotlinx.coroutines.delay(3_000)
                         if (bagliKal) baglan(sonHost, sonPort, aktifNick, sonKanal, sonTls)
                     }
                 }
