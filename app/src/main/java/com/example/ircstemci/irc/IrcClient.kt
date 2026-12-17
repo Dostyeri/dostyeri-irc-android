@@ -149,8 +149,8 @@ class IrcClient(private val scope: CoroutineScope) {
                     .forEach { kanalaKatil(it) }
                 scope.launch(Dispatchers.IO) {
                     while (yeniSocket.isConnected && !yeniSocket.isClosed) {
-                        hamGonder("PING :${System.currentTimeMillis()}")
-                        kotlinx.coroutines.delay(20_000)
+                        hamGonder("PING ${System.currentTimeMillis()}")
+                        kotlinx.coroutines.delay(10_000)
                     }
                 }
 
@@ -250,8 +250,14 @@ class IrcClient(private val scope: CoroutineScope) {
         }
 
         if (satir.contains(" PONG ")) {
-            val damga = satir.substringAfterLast(":").toLongOrNull()
-            if (damga != null) _pingMs.value = System.currentTimeMillis() - damga
+            val damga = satir.substringAfterLast(":").trim().toLongOrNull()
+                ?: satir.substringAfterLast(" ").trim().toLongOrNull()
+            if (damga != null) {
+                val olculen = System.currentTimeMillis() - damga
+                val onceki = _pingMs.value
+                _pingMs.value = if (onceki == null || olculen < onceki) olculen
+                    else (onceki * 3 + olculen) / 4
+            }
             return
         }
         if (satir.startsWith(":") && satir.contains(" NOTICE ")) {
