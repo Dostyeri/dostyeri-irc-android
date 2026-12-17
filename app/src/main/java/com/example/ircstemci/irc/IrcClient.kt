@@ -67,6 +67,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private val _globalMesaj = MutableStateFlow<Pair<Int, String>?>(null)
     val globalMesaj: StateFlow<Pair<Int, String>?> = _globalMesaj.asStateFlow()
     private var globalSayac = 0
+    private val sonNamesZamani = mutableMapOf<String, Long>()
     @Volatile private var sethBildirildi = false
 
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
@@ -351,8 +352,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     _sethOnline.value++
                     _pencereler.value.forEach { mesajEkle(it, "** DostyeriRC Yapımcısı Seth Online") }
                 }
+                val simdi = System.currentTimeMillis()
+                val onceki = sonNamesZamani[kanal] ?: 0L
+                sonNamesZamani[kanal] = simdi
                 scope.launch(Dispatchers.Main) {
-                    val mevcut = _kanalKullanicilari.value[kanal].orEmpty()
+                    val mevcut = if (simdi - onceki > 2000) emptyList()
+                        else _kanalKullanicilari.value[kanal].orEmpty()
                     _kanalKullanicilari.value = _kanalKullanicilari.value +
                         (kanal to kullanicilariSirala(mevcut + yeniUyeler))
                 }
