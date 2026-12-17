@@ -542,7 +542,27 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("DostyeriRC", color = Color.White,
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f))
+                Text(if (geceModu) "☀" else "🌙", color = Color.White, fontSize = 22.sp,
+                    modifier = Modifier.clickable {
+                        val acik = !geceModu
+                        geceModu = acik
+                        prefs.edit().putBoolean("gece", acik).apply()
+                        val pm2 = context.packageManager
+                        pm2.setComponentEnabledSetting(
+                            ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
+                            if (acik) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP)
+                        pm2.setComponentEnabledSetting(
+                            ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
+                            if (acik) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP)
+                    }.padding(horizontal = 10.dp))
+                Text("⚙", color = Color.White, fontSize = 24.sp,
+                    modifier = Modifier.clickable { ayarlarAcik = true }.padding(horizontal = 6.dp))
             }
             Spacer(modifier = Modifier.height(90.dp))
             Row {
@@ -582,6 +602,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
             Text(durum, style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.height(36.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+                    .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFFFF3E0))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Biliyor muydunuz?", fontWeight = FontWeight.Bold, color = Pembe, fontSize = 18.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "DostYeri.Org sohbet sunucusuna DostyeriRC ile bağlanın!\n" +
+                    "Radyomuz: DostFM - dinle.dostfm.org\n" +
+                    "Reklam ve duyurularınız için: #Sohbet kanalına bekleriz.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         }
         return
     }
