@@ -1143,7 +1143,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     focusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White,
                     unfocusedContainerColor = if (geceModu) Color(0xFF222222) else Color.White
                 ),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).height(50.dp)
             )
             Text("🎨", fontSize = 24.sp,
                 modifier = Modifier.clickable { paletAcik = true }
