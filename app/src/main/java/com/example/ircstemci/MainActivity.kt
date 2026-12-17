@@ -316,6 +316,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
+    var guncellemeBaglanti by remember { mutableStateOf("") }
     var ayarlarAcik by remember { mutableStateOf(false) }
     var ayarKategori by remember { mutableStateOf("secim") }
     var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
@@ -349,6 +350,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var sunucuDialog by remember { mutableStateOf(false) }
     var girilenSunucu by remember { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        try {
+            val metin = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                java.net.URL("https://raw.githubusercontent.com/Dostyeri/dostyeri-irc-android/main/surum.json")
+                    .openStream().bufferedReader().readText()
+            }
+            val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            if (surum > 2) {
+                guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(metin)?.groupValues?.get(1) ?: ""
+            }
+        } catch (_: Exception) { }
+    }
     LaunchedEffect(nick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
         ozelKomutlar, otoKanallar, sslKullan) {
         prefs.edit()
@@ -572,6 +586,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
 
+    if (guncellemeBaglanti.isNotBlank()) {
+        AlertDialog(onDismissRequest = { guncellemeBaglanti = "" },
+            title = { Text("Yeni sürüm var") },
+            text = { Text("DostyeriRC'nin yeni sürümü çıktı. Güncellensin mi?") },
+            confirmButton = { TextButton(onClick = {
+                try { context.startActivity(android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(guncellemeBaglanti))) }
+                catch (_: Exception) { }
+                guncellemeBaglanti = ""
+            }) { Text("Güncelle") } },
+            dismissButton = { TextButton(onClick = { guncellemeBaglanti = "" }) { Text("Sonra") } })
+    }
     if (kilitli) {
         Column(modifier = modifier.fillMaxSize().background(Color.Black).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
