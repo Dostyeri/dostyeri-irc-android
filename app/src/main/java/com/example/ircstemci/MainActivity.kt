@@ -375,7 +375,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 5) {
+            if (surum > 6) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1024,8 +1024,24 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             }
         }
-        // Kanal sekmeleri
-        LazyRow(modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
+        // Kanal sekmeleri; aktif pencere degisince (kaydirma, dokunma,
+        // Pencereler listesi vb.) sekme sirasi aktif sekmeyi ortalayarak
+        // gorunur alana kayar.
+        val sekmeDurumu = rememberLazyListState()
+        var sonKaydirilanSekme by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(aktifPencere, pencereler) {
+            val sira = pencereler.indexOf(aktifPencere)
+            if (sira >= 0 && sonKaydirilanSekme != aktifPencere) {
+                sonKaydirilanSekme = aktifPencere
+                val goruntuGenisligi = sekmeDurumu.layoutInfo.viewportSize.width
+                val sekmeGenisligi = sekmeDurumu.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == sira }?.size ?: 0
+                val ortaKayma = if (goruntuGenisligi > 0)
+                    -((goruntuGenisligi - sekmeGenisligi) / 2) else 0
+                sekmeDurumu.animateScrollToItem(sira, ortaKayma)
+            }
+        }
+        LazyRow(state = sekmeDurumu, modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
             items(pencereler) { pencere ->
                 Column(
                     modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") { client.pencereKapat(pencere); aktifPencere = "Sunucu" } })
