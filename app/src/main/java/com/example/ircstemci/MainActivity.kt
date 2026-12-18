@@ -20,6 +20,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -69,15 +70,20 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
@@ -375,7 +381,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 6) {
+            if (surum > 7) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -441,6 +447,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
     val aktifKullanicilar = if (aktifPencere.startsWith("#")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
     val listState = rememberLazyListState()
+    // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
+    // yumusakca yeni pencereye gecer ya da yerine geri doner.
+    var kayma by remember { mutableFloatStateOf(0f) }
+    var mesajAlaniGenisligi by remember { mutableStateOf(0) }
+    var kaymaAnimasyonu by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(aktifMesajlar.size, aktifPencere) {
         if (aktifMesajlar.isNotEmpty()) listState.animateScrollToItem(aktifMesajlar.size - 1)
     }
@@ -1099,29 +1110,101 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         }
         // Mesajlar + kullanıcılar
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
-                    .pointerInput(pencereler, aktifPencere) {
-                        var toplamKayma = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { toplamKayma = 0f },
-                            onDragEnd = {
-                                val esik = 80.dp.toPx()
-                                val sira = pencereler.indexOf(aktifPencere)
-                                if (sira >= 0 && toplamKayma < -esik && sira < pencereler.lastIndex) {
-                                    aktifPencere = pencereler[sira + 1]
-                                } else if (sira > 0 && toplamKayma > esik) {
-                                    aktifPencere = pencereler[sira - 1]
-                                }
-                                toplamKayma = 0f
-                            },
-                            onDragCancel = { toplamKayma = 0f }
-                        ) { degisim, surukle ->
-                            toplamKayma += surukle
-                            degisim.consume()
+            Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds()
+                .onSizeChanged { mesajAlaniGenisligi = it.width }
+                .pointerInput(pencereler, aktifPencere) {
+                    var toplamKayma = 0f
+                    var sonZaman = 0L
+                    var sonKonum = 0f
+                    var hiz = 0f
+                    fun yerineDon() {
+                        val baslangic = kayma
+                        kaymaAnimasyonu?.cancel()
+                        kaymaAnimasyonu = scope.launch {
+                            Animatable(baslangic).animateTo(0f, tween(250)) { kayma = value }
+                            kayma = 0f
                         }
                     }
+                    detectHorizontalDragGestures(
+                        onDragStart = { baslangic ->
+                            kaymaAnimasyonu?.cancel()
+                            toplamKayma = kayma
+                            sonZaman = 0L; hiz = 0f; sonKonum = baslangic.x
+                        },
+                        onDragEnd = {
+                            val genislik = mesajAlaniGenisligi.toFloat()
+                            val esik = if (genislik > 0) genislik * 0.3f else 100.dp.toPx()
+                            val sira = pencereler.indexOf(aktifPencere)
+                            val hedef = when {
+                                sira >= 0 && sira < pencereler.lastIndex &&
+                                    (kayma < -esik || (kayma < -40.dp.toPx() && hiz < -800f)) -> sira + 1
+                                sira > 0 &&
+                                    (kayma > esik || (kayma > 40.dp.toPx() && hiz > 800f)) -> sira - 1
+                                else -> -1
+                            }
+                            if (hedef >= 0 && genislik > 0) {
+                                val baslangic = kayma
+                                val bitis = if (hedef > sira) -genislik else genislik
+                                kaymaAnimasyonu?.cancel()
+                                kaymaAnimasyonu = scope.launch {
+                                    Animatable(baslangic).animateTo(bitis, tween(220)) { kayma = value }
+                                    aktifPencere = pencereler[hedef]
+                                    kayma = 0f
+                                }
+                            } else {
+                                yerineDon()
+                            }
+                            toplamKayma = 0f
+                        },
+                        onDragCancel = { yerineDon(); toplamKayma = 0f }
+                    ) { degisim, surukle ->
+                        toplamKayma += surukle
+                        val simdi = degisim.uptimeMillis
+                        if (sonZaman > 0 && simdi > sonZaman) {
+                            hiz = (degisim.position.x - sonKonum) * 1000f / (simdi - sonZaman)
+                        }
+                        sonZaman = simdi; sonKonum = degisim.position.x
+                        val sira = pencereler.indexOf(aktifPencere)
+                        val komsuVar = if (toplamKayma < 0)
+                            sira >= 0 && sira < pencereler.lastIndex else sira > 0
+                        // Ilk/son pencerede o yone kaydirma direncli olur.
+                        kayma = if (komsuVar) toplamKayma
+                            else (toplamKayma * 0.3f).coerceIn(-120.dp.toPx(), 120.dp.toPx())
+                        degisim.consume()
+                    }
+                }) {
+                // Kenardan gorunen komsu pencere (icerigiyle birlikte).
+                val siraSimdi = pencereler.indexOf(aktifPencere)
+                val komsu = when {
+                    kayma < -1f && siraSimdi >= 0 && siraSimdi < pencereler.lastIndex ->
+                        pencereler[siraSimdi + 1]
+                    kayma > 1f && siraSimdi > 0 -> pencereler[siraSimdi - 1]
+                    else -> null
+                }
+                if (komsu != null && mesajAlaniGenisligi > 0) {
+                    Box(modifier = Modifier.fillMaxSize()
+                        .offset { IntOffset((kayma + if (kayma < 0) mesajAlaniGenisligi else -mesajAlaniGenisligi).toInt(), 0) }
+                        .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5))
+                        .padding(horizontal = 8.dp)) {
+                        Text(komsu, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                            color = if (geceModu) Color.White else Color.Black,
+                            modifier = Modifier.align(Alignment.TopStart).padding(vertical = 4.dp))
+                        Column(modifier = Modifier.align(Alignment.BottomStart)
+                            .padding(bottom = 4.dp)) {
+                            pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
+                                Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp,
+                                    color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
+                            }
+                        }
+                    }
+                }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .offset { IntOffset(kayma.toInt(), 0) }
+                    .background(if (geceModu) Color.Black else Color.White)
+                    .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
                     Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
@@ -1133,6 +1216,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             })
                             .padding(vertical = 2.dp))
                 }
+            }
             }
             if (kullaniciPaneliGorunur && aktifKullanicilar.isNotEmpty()) {
                 Box(modifier = Modifier.width(22.dp).fillMaxHeight()
