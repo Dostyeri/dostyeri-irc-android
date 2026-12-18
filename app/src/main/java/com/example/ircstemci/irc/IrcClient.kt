@@ -165,6 +165,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(3_000)
                         hamGonder("OPER $aktifNick $operSifresi")
+                        // Whois bildirimleri snomask W ile gelir; oper olduktan
+                        // sonra iste ki "size whois komutunu uyguladı" satırı düşsün.
+                        kotlinx.coroutines.delay(1_500)
+                        hamGonder("MODE $aktifNick +s +W")
                     }
                 }
                 ozelKomutlar.lines().map { it.trim() }.filter { it.isNotBlank() }.forEach { komut ->
@@ -301,15 +305,45 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             }
             return
         }
-        if (satir.startsWith(":") && satir.contains(" NOTICE ")) {
-            val gonderen = satir.substring(1).substringBefore("!")
+        // NOTICE ve oper duyuruları (WALLOPS vb.): sunucu kaynaklı olanlar
+        // (gönderen sunucu adı/servis, örn. whois uygulandı bildirimi)
+        // her zaman "Sunucu" penceresine; kanal notice'ı kanala,
+        // kullanıcıdan gelen özel notice gönderenin penceresine gider.
+        val onEk = if (satir.startsWith(":")) satir.substring(1).substringBefore(" ") else ""
+        val komutGovde = if (satir.startsWith(":")) satir.substringAfter(" ") else satir
+        val noticeKomutu = komutGovde.substringBefore(" ").uppercase()
+            .takeIf { it in setOf("NOTICE", "WALLOPS", "GLOBOPS", "CHATOPS", "LOCOPS") }
+        if (noticeKomutu != null) {
+            val gonderen = onEk.substringBefore("!").ifBlank { DostYeriVarsayilan.SUNUCU_ADI }
             if (yoksayilanlar.contains(gonderen.lowercase())) return
-            val kalan = satir.substringAfter(" NOTICE ")
-            val hedef = kalan.substringBefore(" ")
-            val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
+            val kalan = komutGovde.substringAfter(" ", missingDelimiterValue = "")
+            val hedef = if (noticeKomutu == "NOTICE") kalan.substringBefore(" ") else ""
+            val metin = when {
+                kalan.startsWith(":") -> kalan.drop(1).trim()
+                kalan.contains(" :") -> kalan.substringAfter(" :").trim()
+                else -> kalan.removePrefix(hedef).trim()
+            }
             val temizHedef = hedef.trimStart('+', '@', '%')
-            val pencere = if (temizHedef.startsWith("#")) temizHedef else "Sunucu"
+            val servisler = setOf("nickserv", "chanserv", "operserv", "global",
+                "memoserv", "hostserv", "botserv", "statserv")
+            val sunucudan = !onEk.contains("!") || gonderen.contains(".") ||
+                servisler.contains(gonderen.lowercase())
+            val pencere = when {
+                temizHedef.startsWith("#") || temizHedef.startsWith("&") -> temizHedef
+                noticeKomutu != "NOTICE" -> "Sunucu"
+                sunucudan -> "Sunucu"
+                hedef.equals(aktifNick, ignoreCase = true) -> gonderen
+                else -> "Sunucu"
+            }
             mesajEkle(pencere, "-$gonderen- $metin")
+            if (pencere == "Sunucu" && sunucudan) {
+                // Oper/sunucu bildirimi gözden kaçmasın: Sunucu sekmesi vurgulansın.
+                _okunmamis.value = _okunmamis.value + "Sunucu"
+                _vurgulu.value = _vurgulu.value + "Sunucu"
+            } else if (pencere == gonderen) {
+                _okunmamis.value = _okunmamis.value + pencere
+                _vurgulu.value = _vurgulu.value + pencere
+            }
             if (gonderen.equals("NickServ", true)) {
                 val kucuk = metin.lowercase()
                 if (kucuk.contains("identify") || kucuk.contains("kayıtlı") ||
