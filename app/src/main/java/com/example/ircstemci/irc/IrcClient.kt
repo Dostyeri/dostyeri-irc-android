@@ -36,6 +36,14 @@ object IrcClientTutucu { var ornek: IrcClient? = null }
 class IrcClient(private val scope: CoroutineScope, private val context: android.content.Context? = null) {
     private val yoksayilanlar = mutableSetOf<String>()
     private val kayitlar = context?.getSharedPreferences("sohbet_kaydi", android.content.Context.MODE_PRIVATE)
+    private val ayarlar = context?.getSharedPreferences("ayarlar", android.content.Context.MODE_PRIVATE)
+
+    private fun logAcikMi(pencere: String): Boolean = when {
+        pencere == "Sunucu" -> true
+        pencere.startsWith("#") || pencere.startsWith("&") ->
+            ayarlar?.getBoolean("kanalLoglari", true) ?: true
+        else -> ayarlar?.getBoolean("ozelLoglari", true) ?: true
+    }
 
     @Volatile var bagliMi: Boolean = false
     private val _baglantiDurumu = MutableStateFlow("Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})")
@@ -657,14 +665,14 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         val damgali = "[$saat] $satir"
         pencereEkle(pencere)
         var mevcut = _pencereMesajlari.value[pencere].orEmpty()
-        if (mevcut.isEmpty()) {
+        if (mevcut.isEmpty() && logAcikMi(pencere)) {
             val eski = kayitlar?.getString(pencere, null)
             if (!eski.isNullOrBlank()) mevcut = eski.lines()
         }
         val yeni = (mevcut + damgali).takeLast(400)
         _pencereMesajlari.value = _pencereMesajlari.value + (pencere to yeni)
         val simdiKayit = System.currentTimeMillis()
-        if (simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
+        if (logAcikMi(pencere) && simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
             sonKayitZamani[pencere] = simdiKayit
             kayitlar?.edit()?.putString(pencere, yeni.takeLast(200).joinToString("\n"))?.apply()
         }
