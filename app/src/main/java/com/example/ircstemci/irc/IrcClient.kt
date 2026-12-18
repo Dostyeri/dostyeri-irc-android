@@ -70,8 +70,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         _girisler.value = _girisler.value - pencere
     }
 
-    private val _sethOnline = MutableStateFlow(0)
-    val sethOnline: StateFlow<Int> = _sethOnline.asStateFlow()
     private val _globalMesaj = MutableStateFlow<Pair<Int, String>?>(null)
     private val _nickSifreIstegi = MutableStateFlow(0)
     val nickSifreIstegi: StateFlow<Int> = _nickSifreIstegi.asStateFlow()
@@ -79,7 +77,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var globalSayac = 0
     private val sonNamesZamani = mutableMapOf<String, Long>()
     private val sonKayitZamani = mutableMapOf<String, Long>()
-    @Volatile private var sethBildirildi = false
 
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
     val sonOzelMesaj: StateFlow<Pair<String, String>?> = _sonOzelMesaj.asStateFlow()
@@ -110,7 +107,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         alternatifNick: String = "",
         operSifresi: String = ""
     ) {
-        sethBildirildi = false
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
         baglantiNesli++
@@ -417,11 +413,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
             if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
                 val yeniUyeler = uyelerStr.split(" ").filter { it.isNotBlank() }
-                if (!sethBildirildi && yeniUyeler.any { temizNick(it).equals("Seth", true) }) {
-                    sethBildirildi = true
-                    _sethOnline.value++
-                    _pencereler.value.forEach { mesajEkle(it, "** DostyeriRC Yapımcısı Seth Online") }
-                }
                 val simdi = System.currentTimeMillis()
                 val onceki = sonNamesZamani[kanal] ?: 0L
                 sonNamesZamani[kanal] = simdi
@@ -442,11 +433,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 pencereEkle(kanal)
                 mesajEkle(kanal, "** $nick $kanal kanalına katıldı")
                 if (!nick.equals(aktifNick, true)) _girisler.value = _girisler.value + kanal
-                if (!sethBildirildi && nick.equals("Seth", true)) {
-                    sethBildirildi = true
-                    _sethOnline.value++
-                    _pencereler.value.forEach { mesajEkle(it, "** DostyeriRC Yapımcısı Seth Online") }
-                }
                 kullaniciEkle(kanal, nick)
             }
             return
@@ -680,12 +666,22 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun kanonik(pencere: String): String =
         _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
 
+    // Pencere sirasi: once Sunucu, sonra kanallar (# / &), en sonda
+    // ozeller. Kanallar daima solda; ozel pencereler kanallarin arasina
+    // girmez. Grup icinde acilis sirasi korunur (kararli siralama).
+    private fun pencereSirasi(pencere: String): Int = when {
+        pencere.equals("Sunucu", ignoreCase = true) -> 0
+        pencere.startsWith("#") || pencere.startsWith("&") -> 1
+        else -> 2
+    }
+
     private fun pencereEkle(pencereHam: String) {
         val pencere = kanonik(pencereHam)
         scope.launch(Dispatchers.Main) {
             val p2 = _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
             if (!_pencereler.value.contains(p2)) {
-                _pencereler.value = _pencereler.value + p2
+                _pencereler.value = (_pencereler.value + p2)
+                    .sortedBy { pencereSirasi(it) }
             }
             if (!_pencereMesajlari.value.containsKey(p2)) {
                 _pencereMesajlari.value = _pencereMesajlari.value + (p2 to emptyList())
