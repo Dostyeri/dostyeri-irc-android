@@ -456,13 +456,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
     val aktifKullanicilar = if (aktifPencere.startsWith("#")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
     // Halfop (%) kullanicilarin nickleri: mesajlarda [SM] etiketi icin.
-    // Sadece kanallarda; ozel pencerelerde etiket yok.
+    // Herhangi bir kanalda % olanlar: ozel pencere sekmesi/mesaji icin.
+    val tumHalfopNickler: Set<String> = kanalKullanicilari.values.flatten()
+        .filter { it.startsWith("%") }
+        .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+        .toSet()
     fun gmNickleri(pencere: String): Set<String> =
         if (pencere.startsWith("#") || pencere.startsWith("&"))
             kanalKullanicilari[pencere].orEmpty()
                 .filter { it.startsWith("%") }
                 .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
                 .toSet()
+        else if (pencere != "Sunucu" && pencere.lowercase() in tumHalfopNickler)
+            setOf(pencere.lowercase())
         else emptySet()
     val aktifGmNickler = gmNickleri(aktifPencere)
     val listState = rememberLazyListState()
@@ -1096,6 +1102,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     // Seth sekmesi: afilli egik altin yazi; vurgu/okunmamis
                     // renkleri oncelikli kalir.
                     val sethSekmesi = pencere.equals("Seth", ignoreCase = true)
+                    // Ozel penceresi olan halfop (%) kullaniciya sekmede
+                    // sari [SM] eki (herhangi bir kanalda % ise).
+                    val smSekmesi = !pencere.startsWith("#") &&
+                        !pencere.startsWith("&") && pencere != "Sunucu" &&
+                        pencere.lowercase() in tumHalfopNickler
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(pencere, fontWeight = FontWeight.Bold,
                         fontSize = if (sethSekmesi) 18.sp else 16.sp,
                         fontFamily = if (sethSekmesi) FontFamily.Cursive else null,
@@ -1107,6 +1119,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 sethSekmesi -> Color(0xFFFFD778)
                                 else -> Color.White
                             })
+                    if (smSekmesi) {
+                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFFFD54F))
+                    }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
                         .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
