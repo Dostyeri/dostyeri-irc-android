@@ -324,7 +324,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // genisligiyle geri gelir. kullanicilarAcik tercihi degismez; kullanici
     // listeyi menuden kapattiysa klavye kapaninca kendiliginden acilmaz.
     val yogunluk = LocalDensity.current
-    val klavyeAcik by remember { derivedStateOf { WindowInsets.ime.getBottom(yogunluk) > 0 } }
+    val imeInsets = WindowInsets.ime
+    val klavyeAcik by remember { derivedStateOf { imeInsets.getBottom(yogunluk) > 0 } }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
