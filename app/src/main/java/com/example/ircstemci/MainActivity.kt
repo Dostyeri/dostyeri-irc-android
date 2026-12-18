@@ -190,7 +190,10 @@ private val nickRenkleri = listOf(
 )
 
 // [saat] gri, (nick) nicke özel renk, ** sistem mesajı mavi/yeşil.
-fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): AnnotatedString {
+// gmNickler: aktif kanalda halfop (%) olanlarin kucuk harfli nickleri;
+// onlarin mesajlarinda nickten sonra sari [SM] etiketi cikar.
+fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
+               gmNickler: Set<String> = emptySet(), geceModu: Boolean = false): AnnotatedString {
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
     val vurgula = kendiNick.isNotBlank() && govde.contains(kendiNick, ignoreCase = true) &&
@@ -226,6 +229,11 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = ""): Anno
                 val nick = govde.substring(1, govde.indexOf(") "))
                 val renk = nickRenkleri[kotlin.math.abs(nick.lowercase().hashCode()) % nickRenkleri.size]
                 withStyle(SpanStyle(color = renk, fontWeight = FontWeight.Bold)) { append("($nick) ") }
+                if (nick.lowercase() in gmNickler) {
+                    withStyle(SpanStyle(
+                        color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
+                        fontWeight = FontWeight.Bold)) { append("[SM] ") }
+                }
                 append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
             }
             govde.startsWith("-") && govde.contains("- ") -> {
@@ -382,7 +390,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 9) {
+            if (surum > 10) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -447,6 +455,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
     val aktifKullanicilar = if (aktifPencere.startsWith("#")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
+    // Halfop (%) kullanicilarin nickleri: mesajlarda [SM] etiketi icin.
+    // Sadece kanallarda; ozel pencerelerde etiket yok.
+    fun gmNickleri(pencere: String): Set<String> =
+        if (pencere.startsWith("#") || pencere.startsWith("&"))
+            kanalKullanicilari[pencere].orEmpty()
+                .filter { it.startsWith("%") }
+                .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+                .toSet()
+        else emptySet()
+    val aktifGmNickler = gmNickleri(aktifPencere)
     val listState = rememberLazyListState()
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
@@ -458,8 +476,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     val sonOzel by client.sonOzelMesaj.collectAsState()
-    val sethSayac by client.sethOnline.collectAsState()
-    var sethBanner by remember { mutableStateOf(false) }
     val globalMesaj by client.globalMesaj.collectAsState()
     val nickSifreIstegi by client.nickSifreIstegi.collectAsState()
     LaunchedEffect(nickSifreIstegi) {
@@ -472,13 +488,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             globalBanner = gm.second
             kotlinx.coroutines.delay(90_000)
             globalBanner = null
-        }
-    }
-    LaunchedEffect(sethSayac) {
-        if (sethSayac > 0) {
-            sethBanner = true
-            kotlinx.coroutines.delay(15_000)
-            sethBanner = false
         }
     }
     LaunchedEffect(sonOzel, geceModu, bildirimlerAcik) {
@@ -1078,7 +1087,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         }
         LazyRow(state = sekmeDurumu, modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
-            items(pencereler) { pencere ->
+            items(pencereler, key = { it }) { pencere ->
                 Column(
                     modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") { client.pencereKapat(pencere); aktifPencere = "Sunucu" } })
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1121,22 +1130,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma2.toInt(), 0) })
-            }
-        }
-        if (sethBanner) {
-            val gecis = rememberInfiniteTransition(label = "kayan")
-            val kayma by gecis.animateFloat(
-                initialValue = 1200f, targetValue = -900f,
-                animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
-                label = "kayma"
-            )
-            Box(modifier = Modifier.fillMaxWidth().height(30.dp)
-                .background(Color(0xFF7F0000)),
-                contentAlignment = Alignment.CenterStart) {
-                Text("★ DostyeriRC Yapımcısı Seth Online ★",
-                    color = Color.Yellow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                    maxLines = 1, softWrap = false,
-                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma.toInt(), 0) })
             }
         }
         // Mesajlar + kullanıcılar
@@ -1248,7 +1241,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Column(modifier = Modifier.align(Alignment.BottomStart)
                             .padding(bottom = 4.dp)) {
                             pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp,
+                                Text(mesajMetni(satir, saatGoster, nick, gmNickleri(komsu), geceModu), fontSize = yaziBoyutu.sp,
                                     color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                             }
@@ -1277,7 +1270,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, nick, aktifGmNickler, geceModu), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1311,7 +1304,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         // Seth: kirmizi, egik/cursive, kalin (prefix korunur)
                         val sethUye = uye.trimStart('~', '&', '@', '%', '+')
                             .equals("Seth", ignoreCase = true)
-                        Text(uye, fontSize = if (sethUye) 18.sp else 16.sp,
+                        // Halfop (%) kullanicilara sari [SM] etiketi
+                        val uyeMetni = buildAnnotatedString {
+                            append(uye)
+                            if (uye.startsWith("%")) {
+                                withStyle(SpanStyle(
+                                    color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
+                                    fontWeight = FontWeight.Bold)) { append("[SM]") }
+                            }
+                        }
+                        Text(uyeMetni, fontSize = if (sethUye) 18.sp else 16.sp,
                             fontFamily = if (sethUye) FontFamily.Cursive else null,
                             fontStyle = if (sethUye) FontStyle.Italic else null,
                             fontWeight = if (sethUye ||
