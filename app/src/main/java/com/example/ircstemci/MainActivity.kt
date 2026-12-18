@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +65,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -316,6 +320,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var menuAcik by remember { mutableStateOf(false) }
     var kullanicilarAcik by remember { mutableStateOf(false) }
     var kullaniciGenislik by remember { mutableStateOf(prefs.getInt("kullaniciGenislik", 170)) }
+    // Klavye acilinca kullanici listesi gecici gizlenir, kapaninca eski
+    // genisligiyle geri gelir. kullanicilarAcik tercihi degismez; kullanici
+    // listeyi menuden kapattiysa klavye kapaninca kendiliginden acilmaz.
+    val yogunluk = LocalDensity.current
+    val klavyeAcik by remember { derivedStateOf { WindowInsets.ime.getBottom(yogunluk) > 0 } }
+    val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
@@ -364,7 +374,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 4) {
+            if (surum > 5) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1107,7 +1117,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             .padding(vertical = 2.dp))
                 }
             }
-            if (kullanicilarAcik && aktifKullanicilar.isNotEmpty()) {
+            if (kullaniciPaneliGorunur && aktifKullanicilar.isNotEmpty()) {
                 Box(modifier = Modifier.width(22.dp).fillMaxHeight()
                     .background(if (geceModu) Color(0xFF333333) else Color(0xFFDDDDDD))
                     .pointerInput(Unit) {
