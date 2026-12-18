@@ -94,6 +94,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -381,7 +382,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 8) {
+            if (surum > 9) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1083,12 +1084,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(pencere, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    // Seth sekmesi: afilli egik altin yazi; vurgu/okunmamis
+                    // renkleri oncelikli kalir.
+                    val sethSekmesi = pencere.equals("Seth", ignoreCase = true)
+                    Text(pencere, fontWeight = FontWeight.Bold,
+                        fontSize = if (sethSekmesi) 18.sp else 16.sp,
+                        fontFamily = if (sethSekmesi) FontFamily.Cursive else null,
+                        fontStyle = if (sethSekmesi) FontStyle.Italic else null,
                         color = when {
-                                pencere == aktifPencere -> Color.White
                                 vurgulu.contains(pencere) -> Color(0xFF76FF03)
                                 okunmamis.contains(pencere) -> Color(0xFFBCAAA4)
                                 girisler.contains(pencere) -> Color(0xFFFFC107)
+                                sethSekmesi -> Color(0xFFFFD778)
                                 else -> Color.White
                             })
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1251,6 +1258,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             Box(modifier = Modifier.fillMaxSize()
                 .offset { IntOffset(kayma.toInt(), 0) }
                 .background(if (geceModu) Color.Black else Color.White)) {
+            // Silik suslu Seth filigrani SADECE Seth ozel penceresinde;
+            // kanallarda ve diger ozel pencerelerde asla gorunmez.
+            if (aktifPencere.equals("Seth", ignoreCase = true)) {
+                val filigranRengi = (if (geceModu) Color.White else temaRengi)
+                    .copy(alpha = 0.10f)
+                Column(modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("❧ ── ❦ ── ❧", fontSize = 16.sp, color = filigranRengi)
+                    Text("Seth", fontSize = 72.sp, fontFamily = FontFamily.Cursive,
+                        fontStyle = FontStyle.Italic, color = filigranRengi)
+                    Text("❧ ── ❦ ── ❧", fontSize = 16.sp, color = filigranRengi)
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
@@ -1288,11 +1308,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5)).padding(6.dp)
                 ) {
                     items(aktifKullanicilar) { uye ->
-                        Text(uye, fontSize = 16.sp,
-                            fontWeight = if (uye.trimStart('~', '&', '@', '%', '+').equals("Seth", true) ||
+                        // Seth: kirmizi, egik/cursive, kalin (prefix korunur)
+                        val sethUye = uye.trimStart('~', '&', '@', '%', '+')
+                            .equals("Seth", ignoreCase = true)
+                        Text(uye, fontSize = if (sethUye) 18.sp else 16.sp,
+                            fontFamily = if (sethUye) FontFamily.Cursive else null,
+                            fontStyle = if (sethUye) FontStyle.Italic else null,
+                            fontWeight = if (sethUye ||
                                 uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@"))
                                 FontWeight.ExtraBold else FontWeight.Normal,
                             color = when {
+                                sethUye -> if (geceModu) Color(0xFFFF8A80) else Color(0xFFB71C1C)
                                 uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> if (geceModu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
                                 uye.startsWith("%") -> if (geceModu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
                                 uye.startsWith("+") -> if (geceModu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
