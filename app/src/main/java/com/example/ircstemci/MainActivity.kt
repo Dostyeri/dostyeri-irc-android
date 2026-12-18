@@ -381,7 +381,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 7) {
+            if (surum > 8) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1040,9 +1040,33 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         // gorunur alana kayar.
         val sekmeDurumu = rememberLazyListState()
         var sonKaydirilanSekme by remember { mutableStateOf<String?>(null) }
+        // Sekme cubugu senkronu: ortadan kaydirirken ustteki sekme sirasi
+        // (pembe gosterge dahil) alttaki ekranla ayni anda, orantili kayar.
+        // Surukleme basinda aktif sekmenin konumu ve komsu sekmelere
+        // mesafesi yakalanir; kayma degistikce cubuk o oranda kaydirilir.
+        var sekmeBasX by remember { mutableStateOf<Float?>(null) }
+        var sekmeMesafeIleri by remember { mutableFloatStateOf(0f) }
+        var sekmeMesafeGeri by remember { mutableFloatStateOf(0f) }
+        var kaydirmaIleGecis by remember { mutableStateOf(false) }
+        LaunchedEffect(kayma, aktifPencere) {
+            val basX = sekmeBasX
+            val sira = pencereler.indexOf(aktifPencere)
+            if (kayma != 0f && basX != null && sira >= 0 && mesajAlaniGenisligi > 0) {
+                val mesafe = if (kayma < 0) sekmeMesafeIleri else sekmeMesafeGeri
+                if (mesafe > 0f) {
+                    val hedefX = basX + kayma / mesajAlaniGenisligi * mesafe
+                    sekmeDurumu.scrollToItem(sira, -hedefX.toInt())
+                }
+            }
+        }
         LaunchedEffect(aktifPencere, pencereler) {
             val sira = pencereler.indexOf(aktifPencere)
-            if (sira >= 0 && sonKaydirilanSekme != aktifPencere) {
+            if (kaydirmaIleGecis) {
+                // Kaydirma ile geciste cubuk zaten ekranla birlikte kaydi;
+                // sonradan tekrar kaydirip ziplatma.
+                kaydirmaIleGecis = false
+                sonKaydirilanSekme = aktifPencere
+            } else if (sira >= 0 && sonKaydirilanSekme != aktifPencere) {
                 sonKaydirilanSekme = aktifPencere
                 val goruntuGenisligi = sekmeDurumu.layoutInfo.viewportSize.width
                 val sekmeGenisligi = sekmeDurumu.layoutInfo.visibleItemsInfo
@@ -1130,6 +1154,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             kaymaAnimasyonu?.cancel()
                             toplamKayma = kayma
                             sonZaman = 0L; hiz = 0f; sonKonum = baslangic.x
+                            // Sekme cubugu senkronu icin aktif sekmenin
+                            // konumunu ve komsulara mesafesini yakala.
+                            val siraBas = pencereler.indexOf(aktifPencere)
+                            val gorunenler = sekmeDurumu.layoutInfo.visibleItemsInfo
+                            val aktifOge = gorunenler.firstOrNull { it.index == siraBas }
+                            if (aktifOge != null) {
+                                fun mesafe(komsuSira: Int): Float {
+                                    val komsuOge = gorunenler.firstOrNull { it.index == komsuSira }
+                                    return if (komsuOge != null)
+                                        kotlin.math.abs(
+                                            (komsuOge.offset + komsuOge.size / 2f) -
+                                                (aktifOge.offset + aktifOge.size / 2f))
+                                    else aktifOge.size.toFloat()
+                                }
+                                sekmeMesafeIleri = mesafe(siraBas + 1)
+                                sekmeMesafeGeri = mesafe(siraBas - 1)
+                                val mevcutMesafe =
+                                    if (kayma < 0) sekmeMesafeIleri else sekmeMesafeGeri
+                                sekmeBasX = aktifOge.offset.toFloat() -
+                                    if (mesajAlaniGenisligi > 0)
+                                        kayma / mesajAlaniGenisligi * mevcutMesafe else 0f
+                            } else {
+                                sekmeBasX = null
+                            }
                         },
                         onDragEnd = {
                             val genislik = mesajAlaniGenisligi.toFloat()
@@ -1148,6 +1196,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 kaymaAnimasyonu?.cancel()
                                 kaymaAnimasyonu = scope.launch {
                                     Animatable(baslangic).animateTo(bitis, tween(220)) { kayma = value }
+                                    kaydirmaIleGecis = true
                                     aktifPencere = pencereler[hedef]
                                     kayma = 0f
                                 }
@@ -1199,11 +1248,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         }
                     }
                 }
+            Box(modifier = Modifier.fillMaxSize()
+                .offset { IntOffset(kayma.toInt(), 0) }
+                .background(if (geceModu) Color.Black else Color.White)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .offset { IntOffset(kayma.toInt(), 0) }
-                    .background(if (geceModu) Color.Black else Color.White)
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
@@ -1216,6 +1266,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             })
                             .padding(vertical = 2.dp))
                 }
+            }
             }
             }
             if (kullaniciPaneliGorunur && aktifKullanicilar.isNotEmpty()) {
