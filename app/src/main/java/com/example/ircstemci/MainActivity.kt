@@ -3,7 +3,10 @@ package com.example.ircstemci
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.widget.Toast
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -325,6 +328,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kilitSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")) }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
+    var kanalLoglari by remember { mutableStateOf(prefs.getBoolean("kanalLoglari", true)) }
+    var ozelLoglari by remember { mutableStateOf(prefs.getBoolean("ozelLoglari", true)) }
     var kilitli by remember { mutableStateOf(
         (prefs.getBoolean("kilitAcik", false) || prefs.getBoolean("gece", false)) &&
         !(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")).isBlank()) }
@@ -359,7 +364,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .openStream().bufferedReader().readText()
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 3) {
+            if (surum > 4) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -780,6 +785,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         TextButton(onClick = { if (yaziBoyutu < 22) { yaziBoyutu++; prefs.edit().putInt("yaziBoyutu", yaziBoyutu).apply() } }) { Text("A+") }
                     }
                 }
+                item { AyarBaslik("Log ayarları") }
+                item { AyarAnahtar("Kanal logları", kanalLoglari, geceModu) {
+                    kanalLoglari = it
+                    prefs.edit().putBoolean("kanalLoglari", it).apply()
+                } }
+                item { AyarAnahtar("Özel mesaj logları", ozelLoglari, geceModu) {
+                    ozelLoglari = it
+                    prefs.edit().putBoolean("ozelLoglari", it).apply()
+                } }
                 }
                 if (ayarKategori == "gizlilik2") {
                 item { AyarBaslik("Bildirimler") }
@@ -1061,10 +1075,36 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp)
+                    .pointerInput(pencereler, aktifPencere) {
+                        var toplamKayma = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { toplamKayma = 0f },
+                            onDragEnd = {
+                                val esik = 80.dp.toPx()
+                                val sira = pencereler.indexOf(aktifPencere)
+                                if (sira >= 0 && toplamKayma < -esik && sira < pencereler.lastIndex) {
+                                    aktifPencere = pencereler[sira + 1]
+                                } else if (sira > 0 && toplamKayma > esik) {
+                                    aktifPencere = pencereler[sira - 1]
+                                }
+                                toplamKayma = 0f
+                            },
+                            onDragCancel = { toplamKayma = 0f }
+                        ) { degisim, surukle ->
+                            toplamKayma += surukle
+                            degisim.consume()
+                        }
+                    }
             ) {
                 items(aktifMesajlar) { satir ->
                     Text(mesajMetni(satir, saatGoster, nick), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
-                        modifier = Modifier.padding(vertical = 2.dp))
+                        modifier = Modifier.fillMaxWidth()
+                            .combinedClickable(onClick = { }, onLongClick = {
+                                val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                panoya.setPrimaryClip(ClipData.newPlainText("DostyeriRC", renkliMetin(satir).text))
+                                Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+                            })
+                            .padding(vertical = 2.dp))
                 }
             }
             if (kullanicilarAcik && aktifKullanicilar.isNotEmpty()) {
