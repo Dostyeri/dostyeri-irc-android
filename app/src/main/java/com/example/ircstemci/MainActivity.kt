@@ -2635,7 +2635,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     // (#Radyo'da op ise; [SM] ile ayni kapsam).
                     Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(pencere, fontWeight = FontWeight.Bold,
-                        fontSize = if (sethSekmesi) (yaziBoyutu + 5).sp else (yaziBoyutu + 3).sp,
+                        fontSize = if (sethSekmesi) (yaziBoyutu + 3).sp else (yaziBoyutu + 1).sp,
                         fontFamily = if (sethSekmesi) FontFamily.Cursive else null,
                         fontStyle = if (sethSekmesi) FontStyle.Italic else null,
                         // Sekme renkleri: nick mention yesil, yeni mesaj
@@ -2650,14 +2650,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 else -> Color.White
                             })
                     if (smSekmesi) {
-                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 1).sp,
+                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu - 1).sp,
                             color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFFFD54F))
                     }
                     if (djSekmesi) {
-                        Text("🎧", fontSize = (yaziBoyutu + 1).sp)
+                        Text("🎧", fontSize = (yaziBoyutu - 1).sp)
                     }
                     if (gBotSekmesi) {
-                        Text("🛡️", fontSize = (yaziBoyutu + 1).sp)
+                        Text("🛡️", fontSize = (yaziBoyutu - 1).sp)
                     }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
