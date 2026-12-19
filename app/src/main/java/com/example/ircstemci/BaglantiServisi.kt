@@ -4,9 +4,107 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+
+// Baglanti yasam dongusunun tek kapisi: on plan servisi ve wake
+// lock buradan yonetilir. Wake lock TEK ornektir; durum degistikce
+// ust uste yeni kilit alinmaz, gerek kalmayinca birakilir.
+// Servis durdurulunca "bagli" bildirimi de kalkar.
+object BaglantiYasamDongusu {
+    const val BILDIRIM_ID = 1
+    private var wakeLock: PowerManager.WakeLock? = null
+    // Wake lock 12 saat ust sinirla alinir ama baglanti surerken
+    // saatte bir yenilenir; boylece uzun baglantida sessizce
+    // dusup arka plan baglantisini oldurmez.
+    @Volatile private var yenilemeAktif = false
+    private var yenilemeThread: Thread? = null
+
+    @Synchronized
+    fun servisBaslat(context: Context) {
+        try {
+            val servis = Intent(context, BaglantiServisi::class.java)
+            if (Build.VERSION.SDK_INT >= 26)
+                context.startForegroundService(servis)
+            else context.startService(servis)
+        } catch (_: Exception) { }
+    }
+
+    @Synchronized
+    fun servisDurdur(context: Context) {
+        try {
+            context.stopService(Intent(context, BaglantiServisi::class.java))
+        } catch (_: Exception) { }
+        // Servis coktan olmus olsa bile "bagli" bildirimi kalmasin.
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager
+            nm.cancel(BILDIRIM_ID)
+        } catch (_: Exception) { }
+    }
+
+    // Tek wake lock: zaten tutuluysa tekrar alinmaz. 12 saat ust
+    // sinirla alinir; yenileme thread'i saatte bir suresi dolmadan
+    // tazeler, baglanti ne kadar uzun surerse sursun kilit dusmez.
+    @Synchronized
+    fun wakeLockAl(context: Context) {
+        try {
+            val kilit = wakeLock ?: run {
+                val pm = context.applicationContext
+                    .getSystemService(Context.POWER_SERVICE) as PowerManager
+                pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "DostyeriRC:baglanti"
+                ).apply { setReferenceCounted(false) }
+                    .also { wakeLock = it }
+            }
+            if (!kilit.isHeld) kilit.acquire(12 * 60 * 60 * 1000L)
+            yenilemeAktif = true
+            if (yenilemeThread?.isAlive != true) {
+                yenilemeThread = Thread {
+                    while (yenilemeAktif) {
+                        try {
+                            Thread.sleep(60 * 60 * 1000L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        synchronized(BaglantiYasamDongusu) {
+                            if (yenilemeAktif) {
+                                try {
+                                    val k = wakeLock
+                                    if (k != null) {
+                                        if (k.isHeld) k.release()
+                                        k.acquire(12 * 60 * 60 * 1000L)
+                                    }
+                                } catch (_: Exception) { }
+                            }
+                        }
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+        } catch (_: Exception) { }
+    }
+
+    @Synchronized
+    fun wakeLockBirak() {
+        yenilemeAktif = false
+        yenilemeThread?.interrupt()
+        yenilemeThread = null
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) { }
+    }
+
+    // Cikis / tum baglantilari kes / quit: servis + wake lock +
+    // "bagli" bildirimi hep birlikte kalksin.
+    @Synchronized
+    fun hepsiniDurdur(context: Context) {
+        servisDurdur(context)
+        wakeLockBirak()
+    }
+}
 
 class BaglantiServisi : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -31,7 +129,29 @@ class BaglantiServisi : Service() {
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .build()
         }
-        startForeground(1, bildirim)
-        return START_STICKY
+        startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim)
+        // NOT_STICKY: surec olurse servis tek basina dirilip baglanti
+        // yokken "bagli" bildirimi gostermesin; baglanti istemcisi de
+        // surecle birlikte olur, dirilen servis bir ise yaramaz.
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        // Bildirimi acikca kaldir. Wake lock'a DOKUNMA: gece modunda
+        // servis durur ama baglanti wake lock ile yasamaya devam eder;
+        // kilidi birakmak BaglantiYasamDongusu.hepsiniDurdur'un isi.
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) { }
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.cancel(BaglantiYasamDongusu.BILDIRIM_ID)
+        } catch (_: Exception) { }
+        super.onDestroy()
     }
 }
