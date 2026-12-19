@@ -872,6 +872,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // saklanir (sadece bellekte, diske yazilmaz).
     private var sonSunucuSifresi = ""
     private var sonNickServSifresi = ""
+    private var sonOperNicki = ""
     private var sonOperSifresi = ""
     private var sonOzelKomutlar = ""
     // Otomatik yeniden baglanma (gece/gunduz fark etmez):
@@ -974,6 +975,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         nickServSifresi: String = "",
         ozelKomutlar: String = "",
         alternatifNick: String = "",
+        operNicki: String = "",
         operSifresi: String = "",
         otomatikYenidenBaglanma: Boolean = false
     ) {
@@ -982,6 +984,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
         sonSunucuSifresi = sunucuSifresi; sonNickServSifresi = nickServSifresi
+        sonOperNicki = operNicki.trim()
         sonOperSifresi = operSifresi; sonOzelKomutlar = ozelKomutlar
         baglantiNesli++
         val buNesil = baglantiNesli
@@ -1100,8 +1103,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     }
                     if (operSifresi.isNotBlank() &&
                         buBaglantiGecerli()) {
+                        // Oper nick alani bossa mevcut nick kullanilir.
+                        val kullanilacakOperNicki =
+                            operNicki.trim().ifBlank { aktifNick }
                         hamGonder(
-                            "OPER $aktifNick $operSifresi",
+                            "OPER $kullanilacakOperNicki $operSifresi",
                             yeniWriter,
                             yeniSocket
                         )
@@ -1269,6 +1275,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                                     nickServSifresi = sonNickServSifresi,
                                     ozelKomutlar = sonOzelKomutlar,
                                     alternatifNick = yedekNick,
+                                    operNicki = sonOperNicki,
                                     operSifresi = sonOperSifresi,
                                     otomatikYenidenBaglanma = true)
                         }
