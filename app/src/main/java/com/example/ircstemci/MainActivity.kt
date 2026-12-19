@@ -1242,7 +1242,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
       client.bildirimler.collect { olay ->
         val geceModu = guncelGeceModu
         val bildirimlerAcik = guncelBildirimlerAcik
-        val titresim = guncelTitresim
+        // Gece modunda bildirim de titresim de yok. Kullanicinin
+        // titresim ayari degismez; gunduze donunce aynen geri gelir.
+        val titresim = guncelTitresim && !geceModu
         if (geceModu || !bildirimlerAcik) return@collect
         // Kilit/ayarlar/giris ekranindayken pencere goz onunde
         // degil: bildirim bastirilmaz (gece kurali yukarida).
