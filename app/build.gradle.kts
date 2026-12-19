@@ -11,14 +11,25 @@ android {
         applicationId = "com.example.ircstemci"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "2.0"
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
             isShrinkResources = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+        release {
+            // Dagitilan APK debuggable olmasin: USB erisimi olan
+            // biri uygulama verisini okuyamasin. Imza debug
+            // anahtariyla atilir; boylece mevcut kurulumlarin
+            // ustune kurulabilir (ayni imza), minify kapali kalir.
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
