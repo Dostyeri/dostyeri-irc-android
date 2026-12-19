@@ -22,7 +22,9 @@ object Guvenlik {
         return gen.generateKey()
     }
 
-    fun sifrele(metin: String): String {
+    // Sifreleme basarisiz olursa null doner; cagiran taraf sifreyi
+    // DUZ METIN olarak kaydetmemeli, kullaniciya bildirmelidir.
+    fun sifrele(metin: String): String? {
         if (metin.isBlank()) return ""
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -30,7 +32,7 @@ object Guvenlik {
             val veri = cipher.doFinal(metin.toByteArray(Charsets.UTF_8))
             "enc:" + Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
                 Base64.encodeToString(veri, Base64.NO_WRAP)
-        } catch (_: Exception) { metin }
+        } catch (_: Exception) { null }
     }
 
     fun coz(metin: String): String {
