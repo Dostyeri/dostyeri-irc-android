@@ -539,6 +539,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var bildirimlerAcik by remember { mutableStateOf(prefs.getBoolean("bildirimler", true)) }
     var girisCikisGoster by remember { mutableStateOf(prefs.getBoolean("girisCikisGoster", true)) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
+    // Aktif pencere kapanirsa komsusuna gecmek icin onceki sira
+    // saklanir (Ali, 2026-12-19: en sagdan kapatinca Sunucu'ya
+    // donmesin, yanindaki pencereye gitsin).
+    var oncekiPencereler by remember { mutableStateOf(pencereler) }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
@@ -1021,9 +1025,35 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 uygulamaOnde)
     }
     LaunchedEffect(pencereler) {
-        if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
-            aktifPencere = pencereler.last()
+        // Aktif pencere kapandiysa (uzun basma, /part, /close)
+        // Sunucu'ya donulmez; kapatilanin yanindaki pencereye
+        // gecilir: once soldaki komsu, yoksa sagdaki, hicbiri
+        // yoksa Sunucu. Aktif olmayan pencere kapanirsa ekran
+        // degismez (aktifPencere listede kaldigi icin buraya
+        // girilmez).
+        if (pencereler.none { it.equals(aktifPencere, true) } &&
+            pencereler.isNotEmpty()) {
+            val onceki = oncekiPencereler
+            val eskiSira = onceki.indexOfFirst {
+                it.equals(aktifPencere, true)
+            }
+            fun halaAcik(ad: String): Boolean =
+                pencereler.any { it.equals(ad, true) }
+            val solKomsu = if (eskiSira > 0)
+                onceki.subList(0, eskiSira).lastOrNull { halaAcik(it) }
+                else null
+            val sagKomsu = if (eskiSira >= 0 &&
+                eskiSira < onceki.lastIndex)
+                onceki.subList(eskiSira + 1, onceki.size)
+                    .firstOrNull { halaAcik(it) }
+                else null
+            val hedef = solKomsu ?: sagKomsu
+            aktifPencere = hedef?.let { h ->
+                pencereler.first { it.equals(h, true) }
+            } ?: pencereler.firstOrNull { it == "Sunucu" }
+                ?: pencereler.first()
         }
+        oncekiPencereler = pencereler
     }
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
     val aktifKullanicilar = if (aktifPencere.startsWith("#") || aktifPencere.startsWith("&")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
@@ -2611,7 +2641,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         LazyRow(state = sekmeDurumu, modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
             items(pencereler, key = { it }) { pencere ->
                 Column(
-                    modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") { client.pencereKapat(pencere); aktifPencere = "Sunucu" } })
+                    modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") client.pencereKapat(pencere) })
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
