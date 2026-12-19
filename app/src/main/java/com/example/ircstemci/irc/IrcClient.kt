@@ -14,6 +14,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.BufferedOutputStream
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -1273,9 +1274,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // tuk bozuk/1254 bayt olan UTF-8'dir (botlar karisik
     // gonderebilir). Tek bozuk bayt yuzunden butun satir
     // 1254 okunursa UTF-8 Turkce "Ä°yi akÅŸamlar" olur; o
-    // yuzden gecerli UTF-8 dizisi sayisi bozuk bayttan az
-    // degilse karma cozum yapilir: gecerli diziler UTF-8,
-    // bozuk baytlar tek tek windows-1254 okunur.
+    // yuzden gecerli UTF-8 dizileri agirlikli puanlanir
+    // (2 bayt=1, 3 bayt=3, 4 bayt/emoji=4): puan bozuk
+    // bayttan az degilse karma cozum yapilir; gecerli
+    // diziler UTF-8, bozuk baytlar tek tek windows-1254
+    // okunur. Boylece satirda Turkce 1254 baytlari olsa
+    // bile emoji "ğ" ve kutulara donusmez.
     private fun utf8DiziUzunlugu(baytlar: ByteArray, i: Int): Int {
         val b0 = baytlar[i].toInt() and 0xFF
         val uzunluk = when (b0) {
@@ -1311,7 +1315,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             // Asagida karma/1254 cozum yapilir.
         }
         val tr1254 = Charset.forName("windows-1254")
-        var gecerliDizi = 0
+        var utf8Puani = 0
+        var gucluDizi = false
         var bozukBayt = 0
         var i = 0
         while (i < baytlar.size) {
@@ -1321,7 +1326,16 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             } else {
                 val uzunluk = utf8DiziUzunlugu(baytlar, i)
                 if (uzunluk > 0) {
-                    gecerliDizi++
+                    utf8Puani += when (uzunluk) {
+                        2 -> 1
+                        3 -> 3
+                        else -> 4
+                    }
+                    // 3/4 baytlik gecerli dizi (emoji/sembol)
+                    // 1254 Turkce metinde rastgele olusmaz;
+                    // varsa satir ne kadar Turkce olursa olsun
+                    // karma cozum uygulanir.
+                    if (uzunluk >= 3) gucluDizi = true
                     i += uzunluk
                 } else {
                     bozukBayt++
@@ -1329,7 +1343,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
             }
         }
-        if (gecerliDizi == 0 || bozukBayt > gecerliDizi) {
+        if (!gucluDizi && (utf8Puani == 0 || bozukBayt > utf8Puani)) {
             return String(baytlar, tr1254)
         }
         val sonuc = StringBuilder(baytlar.size)
@@ -2405,13 +2419,37 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             // Satir windows-1254'e sigiyorsa oyle gonder: sunucudaki
             // eski istemciler (mIRC/AndroIRC Turkce ayari) UTF-8
             // Turkceyi "Ä°yi akÅŸamlar" gibi bozuk goruyor.
-            // Emoji/1254 disi karakter varsa satir UTF-8 gider,
-            // "?" olmaz. Hazir mesajlar da bu yoldan gecer.
-            val tr1254 = Charset.forName("windows-1254")
-            val baytlar = if (tr1254.newEncoder().canEncode(komut)) {
-                komut.toByteArray(tr1254)
-            } else {
+            // Emoji/1254 disi karakter varsa satir her zaman
+            // UTF-8 gider, "?" ya da "ğ" + kutu olmaz. Renk
+            // kodu emojiyle karissa da kural degismez. Hazir
+            // mesajlar da bu yoldan gecer. canEncode'a
+            // guvenilmez: emoji acikca aranir, geri kalani
+            // REPORT ile kodlanir; sigmazsa UTF-8'e dusulur.
+            var emojiVar = false
+            var i = 0
+            while (i < komut.length) {
+                val c = komut[i]
+                if (c.isHighSurrogate() || c.code in 0x2300..0x27BF ||
+                    c.code in 0x2B00..0x2BFF ||
+                    c.code == 0xFE0F || c.code == 0x200D) {
+                    emojiVar = true
+                    break
+                }
+                i++
+            }
+            val baytlar = if (emojiVar) {
                 komut.toByteArray(Charsets.UTF_8)
+            } else {
+                try {
+                    val tampon = Charset.forName("windows-1254")
+                        .newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .encode(CharBuffer.wrap(komut))
+                    ByteArray(tampon.remaining()).also { tampon.get(it) }
+                } catch (e: CharacterCodingException) {
+                    komut.toByteArray(Charsets.UTF_8)
+                }
             }
             synchronized(yazmaKilidi) {
                 w.write(baytlar)
