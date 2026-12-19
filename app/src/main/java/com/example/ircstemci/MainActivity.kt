@@ -490,15 +490,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             val kapatilacak = ComponentName(context,
                 if (notYeri) "com.example.ircstemci.GunduzSimgesi"
                 else "com.example.ircstemci.GeceSimgesi")
+            // Zaten istenen simgedeyse hic dokunma: gereksiz alias
+            // degisimi bazi telefonlarda uygulamayi kapatiyordu
+            // (kilit acikken simge zaten NotYeri idi, sorun
+            // sifresizken cikiyordu).
+            val acikDurum = pm.getComponentEnabledSetting(acilacak)
+            val kapaliDurum = pm.getComponentEnabledSetting(kapatilacak)
+            if (acikDurum == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
+                kapaliDurum == PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+                return
             // Once yeni simge acilir, sonra eski kapatilir: gecis
             // yarida kesilse bile en az bir simge kalir, uygulama
             // baslaticidan kaybolmaz.
-            pm.setComponentEnabledSetting(acilacak,
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP)
-            pm.setComponentEnabledSetting(kapatilacak,
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP)
+            if (acikDurum != PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+                pm.setComponentEnabledSetting(acilacak,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP)
+            if (kapaliDurum != PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+                pm.setComponentEnabledSetting(kapatilacak,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP)
         } catch (_: Exception) { }
     }
 
@@ -865,6 +876,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         BaglantiYasamDongusu.servisDurdur(context)
     }
 
+    // Gece modunda servis bildirimsiz surer (surec/baglanti
+    // kopmasin); bagli degilse servis gerekmez, durdurulur.
+    fun geceServisiniBaslat() {
+        if (baglantiIstegi) {
+            BaglantiYasamDongusu.wakeLockAl(context)
+            BaglantiYasamDongusu.geceServisiBaslat(context)
+        } else {
+            BaglantiYasamDongusu.servisDurdur(context)
+        }
+    }
+
     // Giris ekrani Baglan butonu ve "Farkli bir sunucuya baglan"
     // diyaloğu ayni yolu kullanir; ikisi de gercekten baglanir.
     // Nick bossa sessiz kalinmaz, uyari gosterilir.
@@ -929,6 +951,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     fun geceModuDegistir(acik: Boolean) {
         geceModu = acik
         prefs.edit().putBoolean("gece", acik).apply()
+        // Sira onemli: once wake lock + (geceyse bildirimsiz)
+        // servis ayakta tutulur, ikon degisimi EN SON yapilir.
+        // Servisi durdurup ustune ikon degistirmek bazi
+        // telefonlarda sureci oldurup uygulamayi kapatiyordu.
+        if (acik) geceServisiniBaslat()
+        else if (baglantiIstegi) baglantiServisiniBaslat()
         ikonNotYeriYap(acik || kilitAcik)
         if (acik && kilitSifre.isBlank()) {
             // Gece modu tek basina kilit degil: kullanici
@@ -940,8 +968,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         }
         if (acik) {
             // Gizlilik: eski bildirimler ve baglanti bildirimi
-            // kalmasin; calan/yuklenen radyo da kapansin.
-            baglantiServisiniDurdur()
+            // kalmasin; calan/yuklenen radyo da kapansin. Servis
+            // yukarida bildirimsiz moda alindi, durdurulmadi.
             try {
                 val nm = context.getSystemService(
                     Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -969,7 +997,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 android.view.WindowManager.LayoutParams.FLAG_SECURE)
         } catch (_: Exception) { }
         if (geceModu) {
-            baglantiServisiniDurdur()
+            geceServisiniBaslat()
             try {
                 val nm = context.getSystemService(
                     Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1336,7 +1364,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     LaunchedEffect(geceModu, baglantiIstegi) {
         if (baglantiIstegi) {
             BaglantiYasamDongusu.wakeLockAl(context)
-            if (geceModu) BaglantiYasamDongusu.servisDurdur(context)
+            if (geceModu) BaglantiYasamDongusu.geceServisiBaslat(context)
             else BaglantiYasamDongusu.servisBaslat(context)
         } else {
             BaglantiYasamDongusu.hepsiniDurdur(context)
