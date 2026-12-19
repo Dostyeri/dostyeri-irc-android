@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.net.wifi.WifiManager
 import android.os.PowerManager
 
 // Baglanti yasam dongusunun tek kapisi: on plan servisi ve wake
@@ -17,6 +18,10 @@ import android.os.PowerManager
 object BaglantiYasamDongusu {
     const val BILDIRIM_ID = 1
     private var wakeLock: PowerManager.WakeLock? = null
+    // Wifi kilidi: ekran kapaninca Wi-Fi radyosu uyuyup soketi
+    // dusurmesin (gece modunda on plan servisi yokken baglanti
+    // kopmasinin ana sebeplerinden biri). Bildirim gerektirmez.
+    private var wifiLock: WifiManager.WifiLock? = null
     // Wake lock 12 saat ust sinirla alinir ama baglanti surerken
     // saatte bir yenilenir; boylece uzun baglantida sessizce
     // dusup arka plan baglantisini oldurmez.
@@ -61,6 +66,21 @@ object BaglantiYasamDongusu {
                     .also { wakeLock = it }
             }
             if (!kilit.isHeld) kilit.acquire(12 * 60 * 60 * 1000L)
+            // Wifi kilidi de baglanti suresince tutulur.
+            try {
+                val wk = wifiLock ?: run {
+                    val wm = context.applicationContext
+                        .getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    val mod = if (Build.VERSION.SDK_INT >= 29)
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    else @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    wm.createWifiLock(mod, "DostyeriRC:baglanti")
+                        .apply { setReferenceCounted(false) }
+                        .also { wifiLock = it }
+                }
+                if (!wk.isHeld) wk.acquire()
+            } catch (_: Exception) { }
             yenilemeAktif = true
             if (yenilemeThread?.isAlive != true) {
                 yenilemeThread = Thread {
@@ -74,10 +94,14 @@ object BaglantiYasamDongusu {
                             if (yenilemeAktif) {
                                 try {
                                     val k = wakeLock
-                                    if (k != null) {
-                                        if (k.isHeld) k.release()
-                                        k.acquire(12 * 60 * 60 * 1000L)
-                                    }
+                                    // Once birakip sonra alma: arada
+                                    // bosluk kalir, sistem sureci
+                                    // uyutabilir. Tekrar acquire
+                                    // suresiyi uzatir (referans
+                                    // sayimi kapali).
+                                    k?.acquire(12 * 60 * 60 * 1000L)
+                                    val wk = wifiLock
+                                    if (wk != null && !wk.isHeld) wk.acquire()
                                 } catch (_: Exception) { }
                             }
                         }
@@ -94,6 +118,9 @@ object BaglantiYasamDongusu {
         yenilemeThread = null
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) { }
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) { }
     }
 
