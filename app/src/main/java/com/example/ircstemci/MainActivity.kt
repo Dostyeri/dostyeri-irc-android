@@ -991,16 +991,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // Uygulama gece modunda acilirsa onceki oturumdan kalan
     // bildirim/servis/radyo da temizlensin. Gunduzde bagliysa
     // servis durumu tazelenir; radyo otomatik baslatilmaz.
-    LaunchedEffect(geceModu) {
-        // Gece modunda son uygulamalar onizlemesinde sohbet
-        // gorunmesin (FLAG_SECURE); gunduzde kaldirilir.
+    // Gece modunda veya uygulama kilidi aktifken son
+    // uygulamalar onizlemesinde sohbet gorunmesin
+    // (FLAG_SECURE); ikisi de kapaliysa normal davranis.
+    LaunchedEffect(geceModu, kilitAcik, kilitSifre) {
         try {
             val pencere = (context as? Activity)?.window
-            if (geceModu) pencere?.addFlags(
-                android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            if (geceModu || (kilitAcik && kilitSifre.isNotBlank()))
+                pencere?.addFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_SECURE)
             else pencere?.clearFlags(
                 android.view.WindowManager.LayoutParams.FLAG_SECURE)
         } catch (_: Exception) { }
+    }
+
+    LaunchedEffect(geceModu) {
         if (geceModu) {
             geceServisiniBaslat()
             try {
@@ -1071,7 +1076,23 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         // yoksa Sunucu. Aktif olmayan pencere kapanirsa ekran
         // degismez (aktifPencere listede kaldigi icin buraya
         // girilmez).
-        if (pencereler.none { it.equals(aktifPencere, true) } &&
+        // Aktif ozel pencere karsi tarafin nick degisimiyle
+        // yeniden adlandirildiysa kapanmis sayilmaz: zincir
+        // takip edilip yeni ad aktif kalir.
+        val yenidenAdlandirilan = if (pencereler.contains(aktifPencere))
+            null else run {
+            var ad = aktifPencere
+            val ziyaretEdilen = mutableSetOf<String>()
+            while (ziyaretEdilen.add(ad.lowercase())) {
+                ad = client.pencereAdiDegisimHaritasi()[ad.lowercase()]
+                    ?: break
+            }
+            pencereler.firstOrNull { it.equals(ad, true) }
+                ?.takeIf { it != aktifPencere }
+        }
+        if (yenidenAdlandirilan != null) {
+            aktifPencere = yenidenAdlandirilan
+        } else if (pencereler.none { it.equals(aktifPencere, true) } &&
             pencereler.isNotEmpty()) {
             val onceki = oncekiPencereler
             val eskiSira = onceki.indexOfFirst {
@@ -1372,7 +1393,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // tutulur, gunduzde on plan servisi de calisir; gece modunda
     // servis durur (bildirim yok) ama wake lock baglantiyi yasatir.
     // Baglanti istegi bitince (Tum Baglantilari Kes, /quit, Cikis)
-    // ikisi de birakilir, "bagli" bildirimi kalmaz.
+    // ikisi de birakilir, "bagli" bildirimi kalmaz. /quit de
+    // Tum Baglantilari Kes gibi giris ekranina doner: radyo
+    // kapanir, bildirimler temizlenir, ekran bagli gibi durmaz.
+    // Gecici kopmada baglantiIstegi acik kaldigi icin (otomatik
+    // yeniden baglanma) sohbet ekrani yerinde kalir.
     LaunchedEffect(geceModu, baglantiIstegi) {
         if (baglantiIstegi) {
             BaglantiYasamDongusu.wakeLockAl(context)
@@ -1380,6 +1405,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             else BaglantiYasamDongusu.servisBaslat(context)
         } else {
             BaglantiYasamDongusu.hepsiniDurdur(context)
+            if (!girisEkrani) {
+                radyoKapat()
+                bildirimleriTemizle()
+                menuAcik = false
+                girisEkrani = true
+            }
         }
     }
 
@@ -1393,7 +1424,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.Center) {
             Text("🔒", fontSize = 56.sp)
             Spacer(modifier = Modifier.height(16.dp))
-            Text("DostyeriRC kilitli", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Uygulama Kilitli", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(20.dp))
             OutlinedTextField(value = girilenKilit,
                 onValueChange = { girilenKilit = it; kilitHata = false },
