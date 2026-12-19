@@ -946,18 +946,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         }
     }
 
-    // Gece/gunduz gecisinin tek kapisi: ikon, bildirim, on plan
+    // Gece/gunduz gecisinin tek kapisi: bildirim, on plan
     // servisi ve radyo davranisi her yerden ayni olsun.
+    // Simge gece moduna bagli degil: NotYeri yalnizca uygulama
+    // kilidi aktifken (kilit acik + sifre var) kullanilir.
     fun geceModuDegistir(acik: Boolean) {
         geceModu = acik
         prefs.edit().putBoolean("gece", acik).apply()
         // Sira onemli: once wake lock + (geceyse bildirimsiz)
-        // servis ayakta tutulur, ikon degisimi EN SON yapilir.
-        // Servisi durdurup ustune ikon degistirmek bazi
-        // telefonlarda sureci oldurup uygulamayi kapatiyordu.
+        // servis ayakta tutulur. Gece gecisinde simgeye hic
+        // dokunulmaz; alias degisimi bazi telefonlarda sureci
+        // oldurup uygulamayi kapatiyordu.
         if (acik) geceServisiniBaslat()
         else if (baglantiIstegi) baglantiServisiniBaslat()
-        ikonNotYeriYap(acik || kilitAcik)
         if (acik && kilitSifre.isBlank()) {
             // Gece modu tek basina kilit degil: kullanici
             // korundugunu sanmasin.
@@ -1007,6 +1008,13 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         } else if (baglantiIstegi) {
             baglantiServisiniBaslat()
         }
+    }
+
+    // Simgeyi kilit durumuyla esitle: eski kuraldan (gece modu)
+    // NotYeri kalmissa acilista DostyeriRC'ye doner; zaten
+    // dogruysa ikonNotYeriYap hicbir seye dokunmaz.
+    LaunchedEffect(kilitAcik, kilitSifre) {
+        ikonNotYeriYap(kilitAcik && kilitSifre.isNotBlank())
     }
 
     // Geri tusu hiyerarsisi: once en ustteki diyalog/menü, sonra
@@ -2201,7 +2209,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     item { AyarAnahtar("Uygulama kilidi açık", kilitAcik, geceModu) {
                         kilitAcik = it
                         prefs.edit().putBoolean("kilitAcik", it).apply()
-                        ikonNotYeriYap(it || geceModu)
+                        // NotYeri yalnizca kilit aktifken (acik +
+                        // sifre var); kilit kapaninca simge
+                        // DostyeriRC'ye doner, gece modu etkilemez.
+                        ikonNotYeriYap(it && kilitSifre.isNotBlank())
                         if (it && kilitSifre.isBlank()) {
                             // Sifresiz kilit devreye girmez; kullanici
                             // korundugunu sanmasin.
