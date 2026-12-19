@@ -586,6 +586,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kilitSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")) }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
+    var pilIzniDiyalogu by remember { mutableStateOf(false) }
     var yedekNick by remember { mutableStateOf(prefs.getString("yedekNick", "")!!) }
     var otoAwayAcik by remember { mutableStateOf(prefs.getBoolean("otoAway", true)) }
     var otoAwayDakika by remember { mutableStateOf(prefs.getInt("otoAwayDakika", 10)) }
@@ -972,6 +973,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Toast.LENGTH_LONG).show()
         }
         if (acik) {
+            // Pil kisitlamasi muafiyeti: gece modunda bildirim
+            // olmadigi icin telefon (ozellikle pil dusukken)
+            // uygulamayi uyutup baglantiyi dusurebilir. Muafiyet
+            // yoksa bir kez sorulur; kabul ederse sistem izin
+            // ekranina gidilir. Bildirim/titresim eklenmez.
+            try {
+                val pm = context.getSystemService(Context.POWER_SERVICE)
+                    as android.os.PowerManager
+                if (Build.VERSION.SDK_INT >= 23 &&
+                        !pm.isIgnoringBatteryOptimizations(context.packageName) &&
+                        !prefs.getBoolean("pilIzniSoruldu", false)) {
+                    prefs.edit().putBoolean("pilIzniSoruldu", true).apply()
+                    pilIzniDiyalogu = true
+                }
+            } catch (_: Exception) { }
             // Gizlilik: eski bildirimler ve baglanti bildirimi
             // kalmasin; calan/yuklenen radyo da kapansin. Servis
             // yukarida bildirimsiz moda alindi, durdurulmadi.
@@ -1542,6 +1558,45 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             },
             confirmButton = { TextButton(onClick = { seciliKullanici = null }) { Text("Kapat") } }
+        )
+    }
+    if (pilIzniDiyalogu) {
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { pilIzniDiyalogu = false },
+            title = { Text("Bağlantı düşmesin") },
+            text = { Text(
+                "Gece modunda telefon, pil tasarrufu için uygulamayı " +
+                "uyutup bağlantıyı düşürebilir. İzin verirseniz " +
+                "DostyeriRC pil kısıtlamasından muaf olur ve " +
+                "bağlantı gece boyu açık kalır. Bildirim gelmez.",
+                fontSize = (yaziBoyutu + 3).sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pilIzniDiyalogu = false
+                    try {
+                        val istek = Intent(
+                            android.provider.Settings
+                                .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse(
+                                "package:" + context.packageName))
+                        context.startActivity(istek)
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(Intent(
+                                android.provider.Settings
+                                    .ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        } catch (_: Exception) { }
+                    }
+                }) { Text("İzin ver") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pilIzniDiyalogu = false }) {
+                    Text("Şimdi değil")
+                }
+            }
         )
     }
     if (onayHareket != null) {
