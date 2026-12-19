@@ -66,10 +66,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun logAcikMi(pencere: String): Boolean = when {
         // Sunucu logu da ayara uyar (Görünüm > Log ayarları).
         pencere == "Sunucu" ->
-            ayarlar?.getBoolean("sunucuLoglari", true) ?: true
+            ayarlar?.getBoolean("sunucuLoglari", false) ?: false
         pencere.startsWith("#") || pencere.startsWith("&") ->
-            ayarlar?.getBoolean("kanalLoglari", true) ?: true
-        else -> ayarlar?.getBoolean("ozelLoglari", true) ?: true
+            ayarlar?.getBoolean("kanalLoglari", false) ?: false
+        else -> ayarlar?.getBoolean("ozelLoglari", false) ?: false
     }
 
     // "Giris, ayrilma ve cikis mesajlarini goster" anahtari
