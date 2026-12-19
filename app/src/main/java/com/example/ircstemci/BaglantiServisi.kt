@@ -32,9 +32,31 @@ object BaglantiYasamDongusu {
     fun servisBaslat(context: Context) {
         try {
             val servis = Intent(context, BaglantiServisi::class.java)
+                .putExtra(BaglantiServisi.ON_PLAN, true)
             if (Build.VERSION.SDK_INT >= 26)
                 context.startForegroundService(servis)
             else context.startService(servis)
+        } catch (_: Exception) { }
+    }
+
+    // Gece modu: servis TAMAMEN durdurulmaz, bildirimsiz arka plan
+    // servisi olarak surer. Servisi durdurmak + ikon (alias)
+    // degistirmek bazi telefonlarda (MIUI) sureci oldurup
+    // baglantiyi kopariyordu; calisan servis sureci ayakta tutar.
+    // Bildirim kaldirilir, gece kurali (bildirim/titresim yok)
+    // korunur. Uygulama on plandayken cagrildigi icin arka plan
+    // baslatma kisitina takilmaz.
+    @Synchronized
+    fun geceServisiBaslat(context: Context) {
+        try {
+            val servis = Intent(context, BaglantiServisi::class.java)
+                .putExtra(BaglantiServisi.ON_PLAN, false)
+            context.startService(servis)
+        } catch (_: Exception) { }
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager
+            nm.cancel(BILDIRIM_ID)
         } catch (_: Exception) { }
     }
 
@@ -134,8 +156,26 @@ object BaglantiYasamDongusu {
 }
 
 class BaglantiServisi : Service() {
+    companion object { const val ON_PLAN = "onPlan" }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(ON_PLAN, true) == false) {
+            // Gece modu: on plan bildirimi kaldirilir ama servis
+            // calismaya devam eder; surec/baglanti ayakta kalir.
+            try {
+                if (Build.VERSION.SDK_INT >= 24) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) { }
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.cancel(BaglantiYasamDongusu.BILDIRIM_ID)
+            } catch (_: Exception) { }
+            return START_STICKY
+        }
         val kanalId = "baglanti"
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)
