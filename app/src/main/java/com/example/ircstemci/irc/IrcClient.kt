@@ -12,12 +12,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
-import java.io.BufferedWriter
+import java.io.BufferedOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
-import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.ssl.SSLSocketFactory
@@ -649,7 +648,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     @Volatile private var sonYazmaZamani = System.currentTimeMillis()
     @Volatile private var awayDurumu = false
     private var socket: Socket? = null
-    private var writer: BufferedWriter? = null
+    private var writer: BufferedOutputStream? = null
     private var okumaJob: Job? = null
     private var pingJob: Job? = null
     @Volatile private var bagliKal = false
@@ -670,10 +669,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var sonOperSifresi = ""
     private var sonOzelKomutlar = ""
     // Otomatik yeniden baglanma: bekleme giderek artar
-    // (3, 6, 12, ... en cok 300 sn), 10 denemeden sonra durulur.
-    // Elle baglanma sayaci sifirlar; kayit tamamlaninca (001) da
-    // sifirlanir. Durunca bagliKal=false olur; servis/wake lock
-    // arayuz etkisiyle kapanir, pil sonsuz yenmez.
+    // (3, 6, 12, ... en cok 300 sn), sonra 5 dk'da bir devam
+    // eder; vazgecilmez. Elle baglanma sayaci sifirlar; kayit
+    // tamamlaninca (001) da sifirlanir. Kullanici kesince
+    // bagliKal=false olur; servis/wake lock kapanir.
     private var yenidenBaglanmaDenemesi = 0
     // Elle /away ile konulan away: oto-away bunu kaldirmaz,
     // mesaj yazinca da kendiliginden kalkmaz.
@@ -754,11 +753,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
-                // Giden yazi UTF-8: emoji ve windows-1254 disi
-                // karakterler "?" olmadan gider; Turkce karakterler
-                // ve renk kodlari bozulmaz (sunucu UTF-8 kabul eder,
-                // gelen taraf da once UTF-8 cozulur).
-                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charsets.UTF_8))
+                // Giden yazi satir satir kodlanir (hamGonder):
+                // windows-1254'e sigan satirlar oyle gider ki
+                // sunucudaki eski istemciler Turkce karakterleri
+                // "Ä°yi akÅŸamlar" gibi bozuk gormesin; emoji gibi
+                // 1254 disi karakter varsa satir UTF-8 gider.
+                val yeniWriter = BufferedOutputStream(yeniSocket.getOutputStream())
                 writer = yeniWriter
                 // Gecikmeli NickServ/oper/perform gonderimleri sadece
                 // KENDI baglantisina gitsin: hizli kopup baska sunucuya
@@ -821,7 +821,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         socket === yeniSocket &&
                         yeniSocket.isConnected && !yeniSocket.isClosed) {
                         hamGonder("PING ${System.currentTimeMillis()}")
-                        kotlinx.coroutines.delay(45_000)
+                        kotlinx.coroutines.delay(30_000)
                     }
                 }
                 // Otomatik away + nick geri alma: 30 sn'de bir bak.
@@ -888,23 +888,18 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
                 if (bagliKal) {
                     yenidenBaglanmaDenemesi++
-                    if (yenidenBaglanmaDenemesi > 10) {
-                        // Sunucu kapali/adres yanlis olabilir: sonsuz
-                        // deneme yok. bagliKal=false ile servis ve
-                        // wake lock da kapanir.
-                        bagliKal = false
-                        _baglantiDurumu.value =
-                            "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
-                        mesajEkle("Sunucu",
-                            "*** Yeniden bağlanma denemeleri bitti. " +
-                            "Sunucu kapalı veya adres yanlış olabilir; " +
-                            "tekrar bağlanmak için Bağlan'a basın.")
-                    } else {
+                    run {
+                        // Vazgecme yok: gece boyu kopmalarda 10
+                        // denemede durmak baglantiyi sabaha kadar
+                        // olu birakiyordu. Bekleme 3 sn'den 300
+                        // sn'ye cikar, sonra 5 dk'da bir denemeye
+                        // devam eder (pil: 5 dk'da bir kisa deneme).
+                        // Kullanici keserse bagliKal=false olur.
                         val beklemeSn = minOf(
                             3L shl minOf(yenidenBaglanmaDenemesi - 1, 7), 300L)
                         mesajEkle("Sunucu",
                             "*** $beklemeSn saniye içinde yeniden bağlanılıyor " +
-                            "(deneme $yenidenBaglanmaDenemesi/10)...")
+                            "(deneme $yenidenBaglanmaDenemesi)...")
                         scope.launch(Dispatchers.IO) {
                             kotlinx.coroutines.delay(beklemeSn * 1000)
                             if (bagliKal && buNesil == baglantiNesli)
@@ -962,7 +957,92 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     }
 
 
-    // Sunucu Türkçe karakterleri windows-1254 ile gönderebilir; UTF-8 değilse ona düş.
+    // Gelen satir cozumleme: once kati UTF-8. Tutmazsa satir
+    // ya windows-1254'tur (eski istemciler) ya da icinde tek
+    // tuk bozuk/1254 bayt olan UTF-8'dir (botlar karisik
+    // gonderebilir). Tek bozuk bayt yuzunden butun satir
+    // 1254 okunursa UTF-8 Turkce "Ä°yi akÅŸamlar" olur; o
+    // yuzden gecerli UTF-8 dizisi sayisi bozuk bayttan az
+    // degilse karma cozum yapilir: gecerli diziler UTF-8,
+    // bozuk baytlar tek tek windows-1254 okunur.
+    private fun utf8DiziUzunlugu(baytlar: ByteArray, i: Int): Int {
+        val b0 = baytlar[i].toInt() and 0xFF
+        val uzunluk = when (b0) {
+            in 0xC2..0xDF -> 2
+            in 0xE0..0xEF -> 3
+            in 0xF0..0xF4 -> 4
+            else -> return 0
+        }
+        if (i + uzunluk > baytlar.size) return 0
+        val b1 = baytlar[i + 1].toInt() and 0xFF
+        val ikinciAralik = when (b0) {
+            0xE0 -> 0xA0..0xBF
+            0xED -> 0x80..0x9F
+            0xF0 -> 0x90..0xBF
+            0xF4 -> 0x80..0x8F
+            else -> 0x80..0xBF
+        }
+        if (b1 !in ikinciAralik) return 0
+        for (j in 2 until uzunluk) {
+            val bj = baytlar[i + j].toInt() and 0xFF
+            if (bj !in 0x80..0xBF) return 0
+        }
+        return uzunluk
+    }
+
+    private fun baytlariCoz(baytlar: ByteArray): String {
+        try {
+            return Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(baytlar)).toString()
+        } catch (e: CharacterCodingException) {
+            // Asagida karma/1254 cozum yapilir.
+        }
+        val tr1254 = Charset.forName("windows-1254")
+        var gecerliDizi = 0
+        var bozukBayt = 0
+        var i = 0
+        while (i < baytlar.size) {
+            val b = baytlar[i].toInt() and 0xFF
+            if (b < 0x80) {
+                i++
+            } else {
+                val uzunluk = utf8DiziUzunlugu(baytlar, i)
+                if (uzunluk > 0) {
+                    gecerliDizi++
+                    i += uzunluk
+                } else {
+                    bozukBayt++
+                    i++
+                }
+            }
+        }
+        if (gecerliDizi == 0 || bozukBayt > gecerliDizi) {
+            return String(baytlar, tr1254)
+        }
+        val sonuc = StringBuilder(baytlar.size)
+        i = 0
+        while (i < baytlar.size) {
+            val b = baytlar[i].toInt() and 0xFF
+            if (b < 0x80) {
+                sonuc.append(b.toChar())
+                i++
+            } else {
+                val uzunluk = utf8DiziUzunlugu(baytlar, i)
+                if (uzunluk > 0) {
+                    sonuc.append(String(baytlar, i, uzunluk, Charsets.UTF_8))
+                    i += uzunluk
+                } else {
+                    sonuc.append(String(baytlar, i, 1, tr1254))
+                    i++
+                }
+            }
+        }
+        return sonuc.toString()
+    }
+
+    // Sunucu Türkçe karakterleri windows-1254 ile gönderebilir.
     private fun satirOku(girdi: BufferedInputStream): String? {
         // Satir uzunlugu sinirli (8 KB): sunucu satir sonu
         // gondermeden veri yollarssa bellek dolmaz; fazlasi
@@ -974,15 +1054,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             if (b != '\r'.code && tampon.size() < 8192) tampon.write(b)
             b = girdi.read()
         }
-        val baytlar = tampon.toByteArray()
-        return try {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(baytlar)).toString()
-        } catch (e: CharacterCodingException) {
-            String(baytlar, Charset.forName("windows-1254"))
-        }
+        return baytlariCoz(tampon.toByteArray())
     }
 
     private fun temizNick(ham: String): String =
@@ -1946,8 +2018,21 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun hamGonder(komut: String) {
         try {
             val w = writer ?: return
+            // Satir windows-1254'e sigiyorsa oyle gonder: sunucudaki
+            // eski istemciler (mIRC/AndroIRC Turkce ayari) UTF-8
+            // Turkceyi "Ä°yi akÅŸamlar" gibi bozuk goruyor.
+            // Emoji/1254 disi karakter varsa satir UTF-8 gider,
+            // "?" olmaz. Hazir mesajlar da bu yoldan gecer.
+            val tr1254 = Charset.forName("windows-1254")
+            val baytlar = if (tr1254.newEncoder().canEncode(komut)) {
+                komut.toByteArray(tr1254)
+            } else {
+                komut.toByteArray(Charsets.UTF_8)
+            }
             synchronized(yazmaKilidi) {
-                w.write("$komut\r\n")
+                w.write(baytlar)
+                w.write('\r'.code)
+                w.write('\n'.code)
                 w.flush()
             }
         } catch (e: Exception) {
