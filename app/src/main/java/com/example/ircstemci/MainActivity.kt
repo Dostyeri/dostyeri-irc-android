@@ -591,9 +591,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kanalArama by remember { mutableStateOf("") }
     var aramaAcik by remember { mutableStateOf(false) }
     var aramaMetni by remember { mutableStateOf("") }
-    var kanalLoglari by remember { mutableStateOf(prefs.getBoolean("kanalLoglari", true)) }
-    var ozelLoglari by remember { mutableStateOf(prefs.getBoolean("ozelLoglari", true)) }
-    var sunucuLoglari by remember { mutableStateOf(prefs.getBoolean("sunucuLoglari", true)) }
+    var kanalLoglari by remember { mutableStateOf(prefs.getBoolean("kanalLoglari", false)) }
+    var ozelLoglari by remember { mutableStateOf(prefs.getBoolean("ozelLoglari", false)) }
+    var sunucuLoglari by remember { mutableStateOf(prefs.getBoolean("sunucuLoglari", false)) }
     var loglarAcik by remember { mutableStateOf(false) }
     var seciliLog by remember { mutableStateOf<String?>(null) }
     var logArama by remember { mutableStateOf("") }
