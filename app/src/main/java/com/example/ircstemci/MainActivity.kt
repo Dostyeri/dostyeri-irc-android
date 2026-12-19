@@ -279,13 +279,12 @@ private val nickRenkleri = listOf(
 // eki her yerde (tum kanal/ozel mesajlarinda) cikar.
 // tacNickler: bakilan kanalda ~ (kanal sahibi/kurucu) olanlar; 👑
 // sadece o kanalin mesajlarinda cikar, baska kanalda/ozelde cikmaz.
-// vipNickler: G-Bot duyurusuyla taninan VIP/Gold kullanicilar; ⭐
-// sadece yetki isareti (👑/[SM]/🎧) yoksa cikar.
+// VIP/Gold ⭐ yildizi mesajlarda cikmaz; sadece kanal kullanici
+// listesinde gorunur (Ali, 2026-12-19).
 fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                gmNickler: Set<String> = emptySet(), geceModu: Boolean = false,
                djNickler: Set<String> = emptySet(),
-               tacNickler: Set<String> = emptySet(),
-               vipNickler: Set<String> = emptySet()): AnnotatedString {
+               tacNickler: Set<String> = emptySet()): AnnotatedString {
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
     // Vurgu sadece nick kelime olarak gecince (baska kelimenin parcasiysa degil).
@@ -339,12 +338,6 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                     withStyle(SpanStyle(
                         color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
                         fontWeight = FontWeight.Bold)) { append("🎧 ") }
-                }
-                if (nick.lowercase() in vipNickler &&
-                    nick.lowercase() !in tacNickler &&
-                    nick.lowercase() !in gmNickler &&
-                    nick.lowercase() !in djNickler) {
-                    append("⭐ ")
                 }
                 append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
             }
@@ -1104,19 +1097,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             .filter { it !in taclar }
             .filter { ekSecimi(it, it in smler, true).second }.toSet()
     }
-    // ⭐ adaylari: kanalda taninan butun VIP'ler, ozelde sadece
-    // pencere sahibi VIP ise. Yetki isareti varsa mesajMetni,
-    // kullanici listesi ve sekme yildizi bastirir.
-    fun vipYildizNickleri(pencere: String): Set<String> =
-        if (pencere.startsWith("#") || pencere.startsWith("&"))
-            vipNickler
-        else if (pencere != "Sunucu" && pencere.lowercase() in vipNickler)
-            setOf(pencere.lowercase())
-        else emptySet()
+    // VIP ⭐ yildizi sadece kanal kullanici listesinde cikar;
+    // mesajlarda, ozel sekmede/mesajlarda, arama/onizleme ve
+    // Hareketler basliginda cikmaz (Ali, 2026-12-19).
     val aktifGmNickler = gmNickleri(aktifPencere)
     val aktifDjNickler = djNickleri(aktifPencere)
     val aktifTacNickler = tacNickleri(aktifPencere)
-    val aktifVipNickler = vipYildizNickleri(aktifPencere)
     val listState = rememberLazyListState()
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
@@ -1375,11 +1361,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
                     fontWeight = FontWeight.Bold)) { append("🎧") }
             }
-            if (!baslikTac && !baslikSm && !baslikDj &&
-                !hedefNick.equals("G-Bot", ignoreCase = true) &&
-                hedefNick.lowercase() in vipNickler) {
-                append("⭐")
-            }
         }
         AlertDialog(
             containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
@@ -1566,8 +1547,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     LazyColumn(modifier = Modifier.height(400.dp)) {
                         items(eslesenler) { (sira, satir) ->
                             Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler,
-                                geceModu, aktifDjNickler, aktifTacNickler,
-                                aktifVipNickler),
+                                geceModu, aktifDjNickler, aktifTacNickler),
                                 fontSize = yaziBoyutu.sp,
                                 modifier = Modifier.fillMaxWidth()
                                     .clickable {
@@ -2573,10 +2553,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     if (djSekmesi) {
                         Text("🎧", fontSize = (yaziBoyutu + 1).sp)
                     }
-                    if (ozelSekme && !smSekmesi && !djSekmesi &&
-                        pencere.lowercase() in vipNickler) {
-                        Text("⭐", fontSize = (yaziBoyutu + 1).sp)
-                    }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
@@ -2712,7 +2688,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Column(modifier = Modifier.align(Alignment.BottomStart)
                             .padding(bottom = 4.dp)) {
                             pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu), tacNickleri(komsu), vipYildizNickleri(komsu)), fontSize = yaziBoyutu.sp,
+                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu), tacNickleri(komsu)), fontSize = yaziBoyutu.sp,
                                     color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                             }
@@ -2741,7 +2717,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler, aktifTacNickler, aktifVipNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler, aktifTacNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
