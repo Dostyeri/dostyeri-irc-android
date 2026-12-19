@@ -89,7 +89,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntOffset
@@ -469,6 +471,18 @@ fun AyarBaslik(metin: String) {
         modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
 }
 
+// Cok satirli gizli alanlarda satir sonlari korunur, geri kalan
+// her karakter nokta olur; boylece komutlar gizliyken de satir
+// yapisi bozulmaz.
+private object CokSatirliSifreDonusumu : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val gizli = buildString(text.length) {
+            text.text.forEach { append(if (it == '\n') '\n' else '•') }
+        }
+        return TransformedText(AnnotatedString(gizli), OffsetMapping.Identity)
+    }
+}
+
 @Composable
 fun AyarAlan(etiket: String, deger: String, gece: Boolean = false,
              sifre: Boolean = false, cokSatirli: Boolean = false,
@@ -485,10 +499,15 @@ fun AyarAlan(etiket: String, deger: String, gece: Boolean = false,
         singleLine = !cokSatirli,
         minLines = if (cokSatirli) 4 else 1,
         maxLines = if (cokSatirli) 8 else 1,
-        visualTransformation = if (sifre && !sifreGorunur)
-            PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (sifre && !sifreGorunur) {
+            if (cokSatirli) CokSatirliSifreDonusumu
+            else PasswordVisualTransformation()
+        } else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
-            keyboardType = if (sifre) KeyboardType.Password else KeyboardType.Text),
+            // Cok satirli gizli alanda Enter satir sonu ekleyebilsin
+            // diye klavye tipi metin kalir; gizleme gorsel donusumle olur.
+            keyboardType = if (sifre && !cokSatirli)
+                KeyboardType.Password else KeyboardType.Text),
         trailingIcon = if (sifre) {
             {
                 Text(if (sifreGorunur) "🙈" else "👁",
@@ -596,6 +615,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var sunucuPort by remember { mutableStateOf(prefs.getString("port", "6667")!!) }
     var sunucuSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("sunucuSifre", "")!!)) }
     var nickServSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("nickServSifre", "")!!)) }
+    var operNick by remember { mutableStateOf(prefs.getString("operNick", "")!!) }
     var operSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("operSifre", "")!!)) }
     var radyoCaliyor by remember { mutableStateOf(RadyoTutucu.caliyor) }
     var radyoYukleniyor by remember { mutableStateOf(RadyoTutucu.yukleniyor) }
@@ -632,6 +652,42 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val imeInsets = WindowInsets.ime
     val klavyeAcik by remember { derivedStateOf { imeInsets.getBottom(yogunluk) > 0 } }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
+    // Kullanici listesi cekmecesi: surukleme/animasyon sirasinda
+    // panelin gorunen toplam genisligi (tutamac + liste, dp).
+    // null ise panel tercih durumuna gore ya tam acik ya kapalidir.
+    // Tercih genisligi (kullaniciGenislik) kapatip acmakla kaybolmaz.
+    var kullaniciPanelGorselGenislik by remember {
+        mutableStateOf<Float?>(null)
+    }
+    var kullaniciPanelAnimasyonu by remember { mutableStateOf<Job?>(null) }
+    // Tutamacla boyutlandirirken liste canli daralip genisler;
+    // govdeden/kenardan cekerken cekmece gibi kayar.
+    var kullaniciPanelBoyutlandiriyor by remember { mutableStateOf(false) }
+    fun kullaniciPaneliniAyarla(acik: Boolean) {
+        kullaniciPanelAnimasyonu?.cancel()
+        kullaniciPanelBoyutlandiriyor = false
+        kullaniciPanelGorselGenislik = null
+        kullanicilarAcik = acik
+        prefs.edit().putBoolean("kullanicilarAcik", acik).apply()
+    }
+    // Surukleme birakilinca panel en yakin duruma oturur: yarisindan
+    // fazla aciksa tam acilir, degilse tamamen kapanir.
+    fun kullaniciPaneliniOturt() {
+        val toplamGenislik = kullaniciGenislik + 22f
+        val baslangic = kullaniciPanelGorselGenislik
+            ?: if (kullanicilarAcik) toplamGenislik else 0f
+        val acik = baslangic > toplamGenislik / 2f
+        val hedef = if (acik) toplamGenislik else 0f
+        kullaniciPanelAnimasyonu?.cancel()
+        kullaniciPanelAnimasyonu = scope.launch {
+            Animatable(baslangic).animateTo(hedef, tween(220)) {
+                kullaniciPanelGorselGenislik = value
+            }
+            kullanicilarAcik = acik
+            prefs.edit().putBoolean("kullanicilarAcik", acik).apply()
+            kullaniciPanelGorselGenislik = null
+        }
+    }
     var pencerelerAcik by remember { mutableStateOf(false) }
     var kanalEkleAcik by remember { mutableStateOf(false) }
     var hakkindaAcik by remember { mutableStateOf(false) }
@@ -763,14 +819,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         } catch (_: Exception) { }
     }
-    LaunchedEffect(nick, yedekNick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
-        ozelKomutlar, otoKanallar, sslKullan) {
+    fun ircAyarlariniKaydet(senkron: Boolean = false): Boolean {
         val editor = prefs.edit()
             .putString("nick", nick).putString("yedekNick", yedekNick)
+            .putString("operNick", operNick)
             .putString("adres", sunucuAdres)
             .putString("port", sunucuPort)
             .putString("kanallar", otoKanallar)
             .putBoolean("ssl", sslKullan)
+            .putBoolean("nickGeriAl", nickGeriAlAcik)
+            .putString("notifyNickler", notifyNickler)
+            .putBoolean("kickGeriGir", kickGeriGirAcik)
+            .putBoolean("otoAway", otoAwayAcik)
+            .putInt("otoAwayDakika", otoAwayDakika)
+            .putBoolean("girisCikisGoster", girisCikisGoster)
+            .putBoolean("saatGoster", saatGoster)
         // Sifreleme basarisiz olursa sifre DUZ METIN kaydedilmez;
         // eski kayit sifreliyse o kalir, duz metinse o da silinir.
         var sifreHatasi = false
@@ -787,7 +850,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 if (!eski.startsWith("enc:")) editor.remove(anahtar)
             }
         }
-        editor.apply()
+        val kaydedildi = if (senkron) editor.commit() else {
+            editor.apply()
+            true
+        }
+        return kaydedildi && !sifreHatasi
+    }
+    LaunchedEffect(nick, yedekNick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operNick,
+        operSifre, ozelKomutlar, otoKanallar, sslKullan) {
+        val sifreHatasi = !ircAyarlariniKaydet()
         if (sifreHatasi && !sifreKayitHatasiBildirildi) {
             sifreKayitHatasiBildirildi = true
             Toast.makeText(context,
@@ -1006,6 +1077,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             nickServSifresi = if (anaSunucuMu) nickServSifre else "",
             ozelKomutlar = if (anaSunucuMu) ozelKomutlar else "",
             alternatifNick = yedekNick,
+            operNicki = if (anaSunucuMu) operNick else "",
             operSifresi = if (anaSunucuMu) operSifre else ""
         )
         girisEkrani = false
@@ -2383,7 +2455,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     else -> "Ayarlar"
                 }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()
+                .padding(horizontal = 16.dp)) {
                 if (ayarKategori == "secim") {
                     listOf("gorunum" to "🎨  Görünüm Ayarları",
                         "gizlilik" to "🔒  Gizlilik Ayarları",
@@ -2522,9 +2595,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 } }
                 item { AyarBaslik("Kimlik doğrulama") }
                 item { AyarAlan("NickServ şifresi", nickServSifre, geceModu, sifre = true) { nickServSifre = it } }
+                item { AyarAlan("Oper nick", operNick, geceModu) { operNick = it } }
                 item { AyarAlan("Oper şifresi", operSifre, geceModu, sifre = true) { operSifre = it } }
                 item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar, geceModu,
-                        cokSatirli = true) { ozelKomutlar = it } }
+                        sifre = true, cokSatirli = true) { ozelKomutlar = it } }
                 item { AyarBaslik("Kanallar") }
                 item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar, geceModu) { otoKanallar = it } }
                 item { AyarBaslik("IRC") }
@@ -2626,8 +2700,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         modifier = Modifier.padding(vertical = 4.dp)) }
                 }
                 item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik, geceModu) {
-                    kullanicilarAcik = it
-                    prefs.edit().putBoolean("kullanicilarAcik", it).apply()
+                    kullaniciPaneliniAyarla(it)
                 } }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -2674,6 +2747,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarBaslik("Dosya transferi") }
                 item { Text("Henüz desteklenmiyor", fontSize = (yaziBoyutu + 4).sp, color = Color.Gray,
                     modifier = Modifier.padding(vertical = 10.dp)) }
+                }
+            }
+            if (ayarKategori == "irc") {
+                Row(modifier = Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.End) {
+                    Button(onClick = {
+                        val kaydedildi = ircAyarlariniKaydet(senkron = true)
+                        Toast.makeText(context,
+                            if (kaydedildi) "Ayarlar kaydedildi"
+                            else "Ayarlar güvenli kaydedilemedi; şifreler düz metin olarak da saklanmadı.",
+                            if (kaydedildi) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                    }) { Text("Kaydet") }
                 }
             }
         }
@@ -2840,8 +2926,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         }
                     }
                     DropdownMenuItem(text = { Text("Kullanıcılar", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
-                        kullanicilarAcik = !kullanicilarAcik
-                        prefs.edit().putBoolean("kullanicilarAcik", kullanicilarAcik).apply()
+                        kullaniciPaneliniAyarla(!kullanicilarAcik)
                         menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Pencereler", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
@@ -3323,24 +3408,104 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
             }
             }
-            if (kullaniciPaneliGorunur && aktifKullanicilar.isNotEmpty()) {
-              Row(modifier = Modifier.fillMaxHeight()
+            // Cekmece: panel suruklenirken gorunen genisligi parmakla
+            // degisir, icerik tercih genisliginde kalip sagdan kirpilir.
+            // Boylece saga cekince liste tamamen kapanir, tercih
+            // genisligi kaybolmaz. Panel mesaj alaninin disinda oldugu
+            // icin bu surukleme pencere kaydirmayla cakismaz.
+            if ((kullaniciPaneliGorunur ||
+                    kullaniciPanelGorselGenislik != null) &&
+                !klavyeAcik && aktifKullanicilar.isNotEmpty()) {
+              val panelToplamGenislik = kullaniciGenislik + 22f
+              val panelGorselGenislik = kullaniciPanelGorselGenislik
+                  ?: panelToplamGenislik
+              val panelListeGenislik =
+                  if (kullaniciPanelBoyutlandiriyor)
+                      (panelGorselGenislik - 22f).coerceAtLeast(80f)
+                  else maxOf(panelToplamGenislik, panelGorselGenislik) - 22f
+              Box(modifier = Modifier.width(panelGorselGenislik.dp)
+                  .fillMaxHeight().clipToBounds()
                   .graphicsLayer { translationX = kayma }) {
+              Row(modifier = Modifier.width((panelListeGenislik + 22f).dp)
+                  .fillMaxHeight()
+                  // Liste govdesinden yatay cekme: ac/kapa. Dikey
+                  // kaydirma ve kullaniciya dokunma aynen calisir.
+                  .pointerInput(Unit) {
+                      var baslangicGenislik = 0f
+                      var toplamSurukleme = 0f
+                      detectHorizontalDragGestures(
+                          onDragStart = {
+                              kullaniciPanelAnimasyonu?.cancel()
+                              baslangicGenislik =
+                                  kullaniciPanelGorselGenislik
+                                      ?: (kullaniciGenislik + 22f)
+                              toplamSurukleme = 0f
+                          },
+                          onDragEnd = { kullaniciPaneliniOturt() },
+                          onDragCancel = { kullaniciPaneliniOturt() }
+                      ) { degisim, surukle ->
+                          toplamSurukleme += surukle
+                          kullaniciPanelGorselGenislik =
+                              (baslangicGenislik -
+                                  toplamSurukleme / density)
+                                  .coerceIn(0f, kullaniciGenislik + 22f)
+                          degisim.consume()
+                      }
+                  }) {
                 Box(modifier = Modifier.width(22.dp).fillMaxHeight()
                     .background(if (geceModu) Color(0xFF333333) else Color(0xFFDDDDDD))
+                    // Tutamac: sola/saga cekmek genisligi ayarlar;
+                    // saga cekmeye devam edip yarisindan fazla
+                    // kapatinca panel tamamen kapanir, genislik
+                    // tercihi degismez.
                     .pointerInput(Unit) {
+                        var baslangicGenislik = 0f
+                        var toplamSurukleme = 0f
+                        fun tutamacBitti() {
+                            kullaniciPanelBoyutlandiriyor = false
+                            val gorsel = kullaniciPanelGorselGenislik
+                                ?: (kullaniciGenislik + 22f)
+                            if (gorsel <= (kullaniciGenislik + 22f) / 2f) {
+                                kullaniciPaneliniOturt()
+                            } else {
+                                kullaniciGenislik = (gorsel - 22f).toInt()
+                                    .coerceIn(80, 260)
+                                prefs.edit()
+                                    .putInt("kullaniciGenislik",
+                                        kullaniciGenislik).apply()
+                                kullanicilarAcik = true
+                                prefs.edit()
+                                    .putBoolean("kullanicilarAcik", true)
+                                    .apply()
+                                kullaniciPanelGorselGenislik = null
+                            }
+                        }
                         detectHorizontalDragGestures(
-                            onDragEnd = { prefs.edit().putInt("kullaniciGenislik", kullaniciGenislik).apply() }
-                        ) { _, surukle ->
-                            kullaniciGenislik = (kullaniciGenislik - (surukle / density).toInt())
-                                .coerceIn(80, 260)
+                            onDragStart = {
+                                kullaniciPanelAnimasyonu?.cancel()
+                                kullaniciPanelBoyutlandiriyor = true
+                                baslangicGenislik =
+                                    kullaniciPanelGorselGenislik
+                                        ?: (kullaniciGenislik + 22f)
+                                toplamSurukleme = 0f
+                            },
+                            onDragEnd = { tutamacBitti() },
+                            onDragCancel = { tutamacBitti() }
+                        ) { degisim, surukle ->
+                            toplamSurukleme += surukle
+                            kullaniciPanelGorselGenislik =
+                                (baslangicGenislik -
+                                    toplamSurukleme / density)
+                                    .coerceIn(0f, 282f)
+                            degisim.consume()
                         }
                     },
                     contentAlignment = Alignment.Center) {
                     Text("⋮", fontSize = 22.sp, color = Color.Gray)
                 }
                 LazyColumn(
-                    modifier = Modifier.width(kullaniciGenislik.dp).fillMaxHeight()
+                    modifier = Modifier.width(panelListeGenislik.dp)
+                        .fillMaxHeight()
                         .background(kullaniciZemin).padding(6.dp)
                 ) {
                     items(aktifKullanicilar) { uye ->
@@ -3405,7 +3570,38 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 }
               }
+              }
             }
+        }
+        // Panel kapaliyken en sag kenardan sola cekince geri acilir.
+        // Kenar bolgesi mesaj alaninin ustundedir ve yatay suruklemeyi
+        // tuketir; boylece pencere kaydirmayla cakismaz. Klavye
+        // acikken ve kullanici listesi olmayan pencerede cikmaz.
+        if (!kullanicilarAcik && !klavyeAcik &&
+            aktifKullanicilar.isNotEmpty()) {
+            Box(modifier = Modifier.align(Alignment.CenterEnd)
+                .width(28.dp).fillMaxHeight()
+                .pointerInput(Unit) {
+                    var baslangicGenislik = 0f
+                    var toplamSurukleme = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            kullaniciPanelAnimasyonu?.cancel()
+                            baslangicGenislik =
+                                kullaniciPanelGorselGenislik ?: 0f
+                            kullaniciPanelGorselGenislik = baslangicGenislik
+                            toplamSurukleme = 0f
+                        },
+                        onDragEnd = { kullaniciPaneliniOturt() },
+                        onDragCancel = { kullaniciPaneliniOturt() }
+                    ) { degisim, surukle ->
+                        toplamSurukleme += surukle
+                        kullaniciPanelGorselGenislik =
+                            (baslangicGenislik - toplamSurukleme / density)
+                                .coerceIn(0f, kullaniciGenislik + 22f)
+                        degisim.consume()
+                    }
+                })
         }
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 0.dp),
