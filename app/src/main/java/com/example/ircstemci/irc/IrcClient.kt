@@ -684,6 +684,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var writer: BufferedOutputStream? = null
     private var okumaJob: Job? = null
     private var pingJob: Job? = null
+    // Sunucudan son satir alinan zaman: soket sessizce olurse
+    // (Wi-Fi uyku, NAT dusmesi) okuma 180 sn zaman asimina kadar
+    // asili kalir; ping dongusu sessizlik uzayinca soketi kapatip
+    // hizli yeniden baglanmayi tetikler.
+    @Volatile private var sonAlinanZamani = System.currentTimeMillis()
     @Volatile private var bagliKal = false
         set(value) {
             field = value
@@ -702,7 +707,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var sonOperSifresi = ""
     private var sonOzelKomutlar = ""
     // Otomatik yeniden baglanma: bekleme giderek artar
-    // (3, 6, 12, ... en cok 300 sn), sonra 5 dk'da bir devam
+    // (2, 4, 8, ... en cok 60 sn), sonra dakikada bir devam
     // eder; vazgecilmez. Elle baglanma sayaci sifirlar; kayit
     // tamamlaninca (001) da sifirlanir. Kullanici kesince
     // bagliKal=false olur; servis/wake lock kapanir.
@@ -863,7 +868,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
                 yeniSocket.keepAlive = true
                 yeniSocket.tcpNoDelay = true
-                yeniSocket.soTimeout = 180_000
+                // 90 sn: ping dongusu (20 sn) sessizligi daha once
+                // yakalar; bu, okumanin sonsuza kadar asili
+                // kalmamasinin son guvencesi.
+                yeniSocket.soTimeout = 90_000
+                sonAlinanZamani = System.currentTimeMillis()
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
@@ -973,8 +982,17 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     while (buNesil == baglantiNesli && bagliMi &&
                         socket === yeniSocket &&
                         yeniSocket.isConnected && !yeniSocket.isClosed) {
+                        // Sessizlik cok uzadiysa soket olmus
+                        // demektir (PONG bile gelmiyor): kapat ki
+                        // okuma dongusu bitsin ve yeniden baglanma
+                        // hemen baslasin. Telefon uyuyup uyanirsa
+                        // ilk kontrolde bu yakalanir.
+                        if (System.currentTimeMillis() - sonAlinanZamani > 70_000) {
+                            try { yeniSocket.close() } catch (_: Exception) { }
+                            break
+                        }
                         hamGonder("PING ${System.currentTimeMillis()}")
-                        kotlinx.coroutines.delay(30_000)
+                        kotlinx.coroutines.delay(20_000)
                     }
                 }
                 // Otomatik away + nick geri alma: 30 sn'de bir bak.
@@ -1016,6 +1034,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
                 while (yeniSocket.isConnected && !yeniSocket.isClosed) {
                     val satir = satirOku(reader) ?: break
+                    sonAlinanZamani = System.currentTimeMillis()
                     satiriIsle(satir, buNesil, yeniSocket)
                 }
             } catch (e: Exception) {
@@ -1051,12 +1070,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     run {
                         // Vazgecme yok: gece boyu kopmalarda 10
                         // denemede durmak baglantiyi sabaha kadar
-                        // olu birakiyordu. Bekleme 3 sn'den 300
-                        // sn'ye cikar, sonra 5 dk'da bir denemeye
-                        // devam eder (pil: 5 dk'da bir kisa deneme).
+                        // olu birakiyordu. Bekleme 2 sn'den 60
+                        // sn'ye cikar, sonra dakikada bir denemeye
+                        // devam eder; boylece ag geri gelince
+                        // baglanti en gec ~1 dk icinde doner.
                         // Kullanici keserse bagliKal=false olur.
                         val beklemeSn = minOf(
-                            3L shl minOf(yenidenBaglanmaDenemesi - 1, 7), 300L)
+                            2L shl minOf(yenidenBaglanmaDenemesi - 1, 5), 60L)
                         mesajEkle("Sunucu",
                             "*** $beklemeSn saniye içinde yeniden bağlanılıyor " +
                             "(deneme $yenidenBaglanmaDenemesi)...")
