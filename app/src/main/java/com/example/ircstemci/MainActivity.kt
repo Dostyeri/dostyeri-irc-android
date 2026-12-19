@@ -108,6 +108,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.ircstemci.irc.DostYeriVarsayilan
 import com.example.ircstemci.irc.GulenYuzler
@@ -188,6 +189,48 @@ fun mircRengi(kod: Int): Color? = when {
     else -> null
 }
 
+// Emoji yaziyla ayni boyutta cizilirse yazidan buyuk durur;
+// mesajlarda emoji, yazi boyutunun %85'i kadar gosterilir
+// (Ali, 2026-12-19). em birimi, satirin yazi boyutu ayarina
+// gore kendiliginden olceklenir.
+private fun emojiKoduMu(kod: Int): Boolean =
+    kod >= 0x1F000 || kod in 0x2600..0x27BF || kod in 0x2B00..0x2BFF ||
+        kod == 0x203C || kod == 0x2049 || kod == 0x3030 ||
+        kod == 0x303D || kod == 0x3297 || kod == 0x3299
+
+private fun AnnotatedString.Builder.kucukEmojiliEkle(
+    metin: String, stil: SpanStyle
+) {
+    var i = 0
+    while (i < metin.length) {
+        if (emojiKoduMu(Character.codePointAt(metin, i))) {
+            var j = i
+            while (j < metin.length) {
+                val kod = Character.codePointAt(metin, j)
+                // Ten rengi, bayrak, secim isareti ve ZWJ ile
+                // birlesen emojiler tek parca kucultulur.
+                if (emojiKoduMu(kod) || kod == 0xFE0F ||
+                    kod == 0x20E3 || kod == 0x200D) {
+                    j += Character.charCount(kod)
+                } else break
+            }
+            withStyle(stil.copy(fontSize = 0.85.em)) {
+                append(metin.substring(i, j))
+            }
+            i = j
+        } else {
+            var j = i
+            while (j < metin.length &&
+                !emojiKoduMu(Character.codePointAt(metin, j))) {
+                j += Character.charCount(
+                    Character.codePointAt(metin, j))
+            }
+            withStyle(stil) { append(metin.substring(i, j)) }
+            i = j
+        }
+    }
+}
+
 // mIRC renk/kalın kodlarını gerçek renklere çevirir.
 fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
     var i = 0
@@ -266,10 +309,10 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
                 var j = i
                 while (j < ham.length && ham[j] !in "\u0003\u0004\u0002\u001D\u001F\u000F\u0016\u0011\u001E") j++
                 // :d :( ;) gibi isaretler sadece ekranda emoji olur;
-                // saklanan satir/log isaret haliyle kalir.
-                withStyle(stil()) {
-                    append(GulenYuzler.emojiyeCevir(ham.substring(i, j)))
-                }
+                // saklanan satir/log isaret haliyle kalir. Emoji
+                // yazidan biraz kucuk cizilir.
+                kucukEmojiliEkle(
+                    GulenYuzler.emojiyeCevir(ham.substring(i, j)), stil())
                 i = j
             }
         }
@@ -344,10 +387,14 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                 withStyle(SpanStyle(color = renk, fontWeight = FontWeight.Bold)) { append("($nick) ") }
                 val kalkanli = nick.lowercase() in kalkanNickler
                 if (kalkanli) {
-                    append("🛡️ ")
+                    withStyle(SpanStyle(fontSize = 0.85.em)) {
+                        append("🛡️ ")
+                    }
                 }
                 if (!kalkanli && nick.lowercase() in tacNickler) {
-                    append("👑 ")
+                    withStyle(SpanStyle(fontSize = 0.85.em)) {
+                        append("👑 ")
+                    }
                 }
                 if (!kalkanli && nick.lowercase() in gmNickler) {
                     withStyle(SpanStyle(
@@ -357,7 +404,8 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                 if (!kalkanli && nick.lowercase() in djNickler) {
                     withStyle(SpanStyle(
                         color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
-                        fontWeight = FontWeight.Bold)) { append("🎧 ") }
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 0.85.em)) { append("🎧 ") }
                 }
                 append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
             }
@@ -365,7 +413,9 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                 val gonderen = govde.substring(1, govde.indexOf("- "))
                 withStyle(SpanStyle(color = Color(0xFFB03030), fontWeight = FontWeight.Bold)) { append("-$gonderen- ") }
                 if (gonderen.lowercase() in kalkanNickler) {
-                    append("🛡️ ")
+                    withStyle(SpanStyle(fontSize = 0.85.em)) {
+                        append("🛡️ ")
+                    }
                 }
                 append(renkliMetin(govde.substring(govde.indexOf("- ") + 2)))
             }
@@ -3233,12 +3283,25 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { emojiAcik = false },
                 title = { Text("İfadeler") },
                 text = {
-                    LazyColumn {
-                        val emojiler = listOf("😀","😁","😂","😊","😍","😎","😢","😡","👍","👎","👏","🙏","❤️","💔","🔥","🎉","🌹","☕","🇹🇷","⭐","😴","🤔","😜","🥰","💯","🎵","⚽","🌙","☀️","🍀")
+                    LazyColumn(modifier = Modifier.height(360.dp)) {
+                        // Paneldeki her emojinin isaret karsiligi
+                        // vardir: sunucuya isaret gider, DostyeriRC
+                        // ekranda emojiyi gosterir.
+                        val emojiler = listOf(
+                            "😀","😁","😂","🤣","😊","😍",
+                            "😎","😢","😭","😡","😜","🥰",
+                            "😅","😇","🙃","😌","😏","😒",
+                            "😤","😱","🥺","🤯","🥳","🤗",
+                            "🤭","😬","🙄","😴","🤔","👍",
+                            "👎","👏","🙏","👋","✌️","👌",
+                            "💪","🙌","👀","❤️","💖","💔",
+                            "🔥","🎉","🌹","🌈","❄️","☕",
+                            "🇹🇷","⭐","💯","🎵","⚽","🍀",
+                            "🌙","☀️","🎂","🍕","🍺","🎧")
                         items(emojiler.chunked(6)) { sira ->
                             Row {
                                 sira.forEach { e ->
-                                    Text(e, fontSize = 28.sp, modifier = Modifier.clickable {
+                                    Text(e, fontSize = 26.sp, modifier = Modifier.clickable {
                                         val bas = yazilanMesaj.selection.start
                                             .coerceIn(0, yazilanMesaj.text.length)
                                         val son = yazilanMesaj.selection.end
@@ -3373,9 +3436,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         if (geceModu) Color.White else Color.Black),
                     modifier = Modifier.fillMaxWidth())
             }
-            Text("🎨", fontSize = 24.sp,
-                modifier = Modifier.clickable { paletAcik = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp))
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
                     // Bos mesaj (renk kodu olsa bile) gonderilmez;
