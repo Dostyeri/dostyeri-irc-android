@@ -23,8 +23,11 @@ object BaglantiYasamDongusu {
     // kopmasinin ana sebeplerinden biri). Bildirim gerektirmez.
     private var wifiLock: WifiManager.WifiLock? = null
     // Wake lock 12 saat ust sinirla alinir ama baglanti surerken
-    // saatte bir yenilenir; boylece uzun baglantida sessizce
-    // dusup arka plan baglantisini oldurmez.
+    // 15 dakikada bir yenilenir; boylece uzun baglantida sessizce
+    // dusup arka plan baglantisini oldurmez. Telefon sureci
+    // dondurursa (Doze/pil tasarrufu) bu thread de uyur; asil
+    // koruma pil kisitlamasi muafiyetidir (gece modu acilinca
+    // bir kez sorulur).
     @Volatile private var yenilemeAktif = false
     private var yenilemeThread: Thread? = null
 
@@ -87,16 +90,24 @@ object BaglantiYasamDongusu {
                 ).apply { setReferenceCounted(false) }
                     .also { wakeLock = it }
             }
-            if (!kilit.isHeld) kilit.acquire(12 * 60 * 60 * 1000L)
+            // Her cagrida sureyi tazele (referans sayimi kapali,
+            // ust uste acquire guvenli): kilit eski cagridan
+            // dolmak uzereyken sessizce dusmesin.
+            kilit.acquire(12 * 60 * 60 * 1000L)
             // Wifi kilidi de baglanti suresince tutulur.
             try {
                 val wk = wifiLock ?: run {
                     val wm = context.applicationContext
                         .getSystemService(Context.WIFI_SERVICE) as WifiManager
-                    val mod = if (Build.VERSION.SDK_INT >= 29)
-                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    else @Suppress("DEPRECATION")
-                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    // LOW_LATENCY yalnizca ekran acik + uygulama
+                    // ondeyken etkindir; gece ekran kapaliyken ise
+                    // yaramaz. HIGH_PERF eski Android'de ekran
+                    // kapaliyken de Wi-Fi'yi uyutmaz, yeni
+                    // Android'de (34+) sistem bunu zaten
+                    // LOW_LATENCY'ye cevirir. O yuzden hep
+                    // HIGH_PERF iste.
+                    @Suppress("DEPRECATION")
+                    val mod = WifiManager.WIFI_MODE_FULL_HIGH_PERF
                     wm.createWifiLock(mod, "DostyeriRC:baglanti")
                         .apply { setReferenceCounted(false) }
                         .also { wifiLock = it }
@@ -108,7 +119,7 @@ object BaglantiYasamDongusu {
                 yenilemeThread = Thread {
                     while (yenilemeAktif) {
                         try {
-                            Thread.sleep(60 * 60 * 1000L)
+                            Thread.sleep(15 * 60 * 1000L)
                         } catch (_: InterruptedException) {
                             break
                         }
@@ -159,7 +170,22 @@ class BaglantiServisi : Service() {
     companion object { const val ON_PLAN = "onPlan" }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.getBooleanExtra(ON_PLAN, true) == false) {
+        // Sistem START_STICKY servisi intent'siz diriltirse
+        // varsayilan "on plan" sanilip gece modunda bildirim
+        // cikmasin: gece durumu ayarlardan okunur. Geceyse
+        // bildirimsiz surer; gunduzde baglanti istemcisi surecle
+        // birlikte oldugu icin dirilen servis tek basina
+        // "bagli" bildirimi gostermez, kendini durdurur.
+        val geceKayitli = try {
+            getSharedPreferences("ayarlar", Context.MODE_PRIVATE)
+                .getBoolean("gece", false)
+        } catch (_: Exception) { false }
+        if (intent == null && !geceKayitli) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.getBooleanExtra(ON_PLAN, true) == false ||
+                (intent == null && geceKayitli)) {
             // Gece modu: on plan bildirimi kaldirilir ama servis
             // calismaya devam eder; surec/baglanti ayakta kalir.
             try {
@@ -201,6 +227,16 @@ class BaglantiServisi : Service() {
         // yokken "bagli" bildirimi gostermesin; baglanti istemcisi de
         // surecle birlikte olur, dirilen servis bir ise yaramaz.
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Uygulama son uygulamalar ekranindan supurulurse servis
+        // ve kilitler baglanti istegi surerken ayakta kalsin;
+        // bazi telefonlar gorev silinince sureci oldurmeye
+        // calisir. Kilitler tazelenir, servis durdurulmaz.
+        try { BaglantiYasamDongusu.wakeLockAl(applicationContext) }
+        catch (_: Exception) { }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
