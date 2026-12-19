@@ -49,36 +49,63 @@ object GulenYuzler {
         ":think:" to "🤔", ":music:" to "🎵", ":clover:" to "🍀",
         ":star:" to "⭐", ":moon:" to "🌙", ":ball:" to "⚽",
         ":sun:" to "☀️", ":100:" to "💯", ":tr:" to "🇹🇷",
+        ":rofl:" to "🤣", ":sweat:" to "😅", ":angel:" to "😇",
+        ":silly:" to "🙃", ":relieved:" to "😌", ":smirk:" to "😏",
+        ":unamused:" to "😒", ":triumph:" to "😤", ":scream:" to "😱",
+        ":pleading:" to "🥺", ":sob:" to "😭", ":mindblown:" to "🤯",
+        ":partying:" to "🥳", ":hug:" to "🤗", ":giggle:" to "🤭",
+        ":grimace:" to "😬", ":eyeroll:" to "🙄", ":wave:" to "👋",
+        ":victory:" to "✌️", ":okhand:" to "👌", ":muscle:" to "💪",
+        ":hands:" to "🙌", ":eyes:" to "👀", ":love:" to "💖",
+        ":rainbow:" to "🌈", ":snow:" to "❄️", ":cake:" to "🎂",
+        ":pizza:" to "🍕", ":beer:" to "🍺", ":headphones:" to "🎧",
         "*_*" to "😍", "(y)" to "👍", "(n)" to "👎", "=*" to "😘",
-        ":)" to "🙂", ":(" to "🙁", ";)" to "😉", ";p" to "😜",
-        ":d" to "😀", ":D" to "😄", ":p" to "😛", ":P" to "😛",
+        ":)" to "😊", ":(" to "🙁", ";)" to "😉", ";p" to "😜",
+        ":d" to "😀", ":D" to "😁", ":p" to "😛", ":P" to "😛",
         ":o" to "😮", ":O" to "😮", ":*" to "😘", ":/" to "😕",
         ":|" to "😐", ":s" to "😖", ":S" to "😖", ":3" to "🥰",
-        "8)" to "😎", "B)" to "😎", "xd" to "😆", "XD" to "😆"
+        "8)" to "😎", "B)" to "😎", "xd" to "😆", "XD" to "😂"
     )
     private val isaretHaritasi = isaretEmojileri.toMap()
     private val isaretDeseni = Regex(
         isaretEmojileri.joinToString("|") { Regex.escape(it.first) })
 
     private val emojiIsaretleri = buildList {
-        // Ten rengi ekli haller de ayni isarete gitsin.
+        // Ten rengi ekli haller de ayni isarete gitsin. Tonlu
+        // haller once eklenir ki desen, tonu disarida birakip
+        // sadece sade emojiyi yakalamasin.
         listOf("👍" to "(y)", "👎" to "(n)",
-            "👏" to ":clap:", "🙏" to ":pray:").forEach { (emoji, isaret) ->
-            add(emoji to isaret)
+            "👏" to ":clap:", "🙏" to ":pray:", "👋" to ":wave:",
+            "👌" to ":okhand:", "💪" to ":muscle:",
+            "🙌" to ":hands:").forEach { (emoji, isaret) ->
             listOf("🏻", "🏼", "🏽", "🏾", "🏿").forEach { ton ->
                 add(emoji + ton to isaret)
             }
+            add(emoji to isaret)
         }
         addAll(listOf(
             "🇹🇷" to ":tr:", "❤️" to "<3", "❤" to "<3",
             "☀️" to ":sun:", "☀" to ":sun:",
             "☹️" to ":(", "☹" to ":(",
             "😀" to ":d", "😁" to ":D", "😄" to ":D", "😃" to ":D",
-            "😂" to "XD", "🤣" to "XD", "😆" to "XD",
+            "😂" to "XD", "🤣" to ":rofl:", "😆" to "XD",
             "😊" to ":)", "🙂" to ":)", "😍" to "*_*",
-            "😎" to "B)", "😢" to ":'(", "😭" to ":'(",
+            "😎" to "B)", "😢" to ":'(", "😭" to ":sob:",
             "😡" to ">:(", "😠" to ">:(", "💔" to "</3",
-            "🔥" to ":fire:", "🎉" to ":party:", "🥳" to ":party:",
+            "🔥" to ":fire:", "🎉" to ":party:", "🥳" to ":partying:",
+            "😅" to ":sweat:", "😇" to ":angel:", "🙃" to ":silly:",
+            "😌" to ":relieved:", "😏" to ":smirk:",
+            "😒" to ":unamused:", "😤" to ":triumph:",
+            "😱" to ":scream:", "🥺" to ":pleading:",
+            "🤯" to ":mindblown:", "🤗" to ":hug:",
+            "🤭" to ":giggle:", "😬" to ":grimace:",
+            "✌️" to ":victory:", "✌🏻" to ":victory:",
+            "✌🏼" to ":victory:", "✌🏽" to ":victory:",
+            "✌🏾" to ":victory:", "✌🏿" to ":victory:",
+            "✌" to ":victory:", "👀" to ":eyes:", "💖" to ":love:",
+            "🌈" to ":rainbow:", "❄️" to ":snow:", "❄" to ":snow:",
+            "🎂" to ":cake:", "🍕" to ":pizza:", "🍺" to ":beer:",
+            "🎧" to ":headphones:",
             "🌹" to "@};-", "☕" to ":coffee:",
             "⭐" to ":star:", "🌟" to ":star:",
             "😴" to ":sleep:", "🤔" to ":think:",
@@ -88,7 +115,7 @@ object GulenYuzler {
             "😉" to ";)", "😛" to ":p", "😋" to ":p",
             "😮" to ":o", "😲" to ":o", "😯" to ":o",
             "😘" to "=*", "😗" to ":*", "💋" to ":kiss:",
-            "😕" to ":/", "🙄" to ":/",
+            "😕" to ":/", "🙄" to ":eyeroll:",
             "😐" to ":|", "😑" to ":|",
             "😖" to ":s", "😣" to ":s",
             "🙁" to ":(", "😞" to ":(", "😔" to ":(",
@@ -163,7 +190,7 @@ object GulenYuzler {
                 (onceki.isLetterOrDigit() || onceki == '_')
             val sonraBosluk = sonraki != null &&
                 (sonraki.isLetterOrDigit() || sonraki == '_' ||
-                    sonraki.isHighSurrogate() || sonraki in "☕⭐☀❤☹")
+                    sonraki.isHighSurrogate() || sonraki in "☕⭐☀❤☹❄✌")
             (if (onceBosluk) " " else "") + isaret +
                 (if (sonraBosluk) " " else "")
         }
