@@ -1987,13 +1987,18 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun kanonik(pencere: String): String =
         _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
 
-    // Pencere sirasi: once Sunucu, sonra kanallar (# / &), en sonda
-    // ozeller. Kanallar daima solda; ozel pencereler kanallarin arasina
-    // girmez. Grup icinde acilis sirasi korunur (kararli siralama).
+    // Pencere sirasi: once Sunucu, sonra #Sohbet, #Radyo, #Dostyeri,
+    // sonra diger kanallar (# / &), en sonda ozeller. Kanallar daima
+    // solda; ozel pencereler kanallarin arasina girmez. Diger kanallar
+    // girilis sirasiyla dizilir, son girilen en sagda kalir (kararli
+    // siralama). Kanal adlari buyuk/kucuk harf duyarsiz eslesir.
     private fun pencereSirasi(pencere: String): Int = when {
         pencere.equals("Sunucu", ignoreCase = true) -> 0
-        pencere.startsWith("#") || pencere.startsWith("&") -> 1
-        else -> 2
+        pencere.equals("#Sohbet", ignoreCase = true) -> 1
+        pencere.equals("#Radyo", ignoreCase = true) -> 2
+        pencere.equals("#Dostyeri", ignoreCase = true) -> 3
+        pencere.startsWith("#") || pencere.startsWith("&") -> 4
+        else -> 5
     }
 
     private fun pencereEkle(pencereHam: String) {
