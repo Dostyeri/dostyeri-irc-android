@@ -270,6 +270,14 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var ekSayaci = 0
     private val ekKilidi = Any()
 
+    // VIP/Gold kullanicilar G-Bot'un online duyurusundan taninir:
+    // "Sunucumuz VIP Kullanıcısı Lia Şu Anda Online!" /
+    // "DostYeri.Org Gold Kullanıcısı Lia Su Anda Online."
+    // Degerler kucuk harfli nicklerdir; yildiz sadece
+    // DostyeriRC'de gorunur, sunucuya bir sey gitmez.
+    private val _vipNickler = MutableStateFlow<Set<String>>(emptySet())
+    val vipNickler: StateFlow<Set<String>> = _vipNickler.asStateFlow()
+
     // Kullanici listelerinin TEK guncelleme kapisi: ek sirasini da
     // ayni anda isler ki yetki kazanim/kaybi kacirilmasin.
     private fun kullanicilariGuncelle(yeni: Map<String, List<String>>) {
@@ -710,6 +718,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         _baglantiDurumu.value = "Bağlanıyor ($hedefHost:$port)..."
         _pencereMesajlari.value = mapOf("Sunucu" to emptyList())
         kullanicilariGuncelle(emptyMap())
+        _vipNickler.value = emptySet()
         _pencereler.value = listOf("Sunucu")
         _okunmamis.value = emptySet()
         _vurgulu.value = emptySet()
@@ -979,14 +988,32 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun temizNick(ham: String): String =
         ham.trim().trimStart('~', '&', '@', '%', '+')
 
+    private fun renkKodlariniTemizle(metin: String): String =
+        metin.replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
+            .replace(Regex("\u0004([0-9A-Fa-f]{6})?(,[0-9A-Fa-f]{6})?"), "")
+            .replace(Regex("[\u0002\u0004\u0011\u001D\u001E\u001F\u000F\u0016]"), "")
+
+    // VIP/Gold duyurusu sadece G-Bot'tan gelirse gecerli. Duyuru
+    // renkli gelebilir; once mIRC renk/bicim kodlari temizlenir.
+    // Turkce harfli ve harfsiz yazimlarin ikisi de kabul edilir.
+    private fun vipDuyurusunuIsle(gonderen: String, metin: String) {
+        if (!gonderen.equals("G-Bot", ignoreCase = true)) return
+        val temiz = renkKodlariniTemizle(metin)
+        val eslesme = Regex(
+            "(?i)\\b(?:VIP|Gold)\\s+Kullan[ıi]c[ıi]s[ıi]\\s+" +
+                "([\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}]+)\\s+" +
+                "[ŞS]u\\s+Anda\\s+Online\\b"
+        ).find(temiz) ?: return
+        val nick = eslesme.groupValues[1].lowercase()
+        if (nick.isNotBlank()) _vipNickler.value = _vipNickler.value + nick
+    }
+
     // Mention sadece nick kelime olarak gecince: renk kodlari atilir,
     // nick baska bir kelimenin/nickin parcasiysa (orn. icinde geciyorsa)
     // mention sayilmaz. Boylece konu/bot satirlari yanlis uyari uretmez.
     private fun nickGeciyorMu(metin: String): Boolean {
         if (aktifNick.isBlank()) return false
-        val temiz = metin.replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
-            .replace(Regex("\u0004([0-9A-Fa-f]{6})?(,[0-9A-Fa-f]{6})?"), "")
-            .replace(Regex("[\u0002\u0004\u0011\u001D\u001E\u001F\u000F\u0016]"), "")
+        val temiz = renkKodlariniTemizle(metin)
         val desen = Regex("(?i)(?<![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])" +
             Regex.escape(aktifNick) + "(?![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])")
         return desen.containsMatchIn(temiz)
@@ -1059,7 +1086,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             .takeIf { it in setOf("NOTICE", "WALLOPS", "GLOBOPS", "CHATOPS", "LOCOPS") }
         if (noticeKomutu != null) {
             val gonderen = onEk.substringBefore("!").ifBlank { DostYeriVarsayilan.SUNUCU_ADI }
-            if (yoksayilanlar.contains(gonderen.lowercase())) return
             val kalan = komutGovde.substringAfter(" ", missingDelimiterValue = "")
             val hedef = if (noticeKomutu == "NOTICE") kalan.substringBefore(" ") else ""
             val metin = when {
@@ -1067,6 +1093,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 kalan.contains(" :") -> kalan.substringAfter(" :").trim()
                 else -> kalan.removePrefix(hedef).trim()
             }
+            vipDuyurusunuIsle(gonderen, metin)
+            if (yoksayilanlar.contains(gonderen.lowercase())) return
             val temizHedef = hedef.trimStart('+', '@', '%')
             val servisler = setOf("nickserv", "chanserv", "operserv", "global",
                 "memoserv", "hostserv", "botserv", "statserv")
@@ -1153,10 +1181,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
         if (satir.startsWith(":") && komut == "PRIVMSG") {
             val gonderen = onEk.substringBefore("!")
-            if (yoksayilanlar.contains(gonderen.lowercase())) return
             val kalan = komutArgumanlari
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
+            vipDuyurusunuIsle(gonderen, metin)
+            if (yoksayilanlar.contains(gonderen.lowercase())) return
 
             val temizHedef2 = hedef.trimStart('+', '@', '%')
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else temizHedef2
@@ -1329,6 +1358,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
                 }
                 ekNickDegisti(eskiNick, yeniNick)
+                if (eskiNick.lowercase() in _vipNickler.value) {
+                    _vipNickler.value = _vipNickler.value -
+                        eskiNick.lowercase() + yeniNick.lowercase()
+                }
                 _pencereler.value.filter { it.startsWith("#") || it.startsWith("&") }.forEach { kanal ->
                     val uyeler = _kanalKullanicilari.value[kanal].orEmpty()
                     if (uyeler.any { temizNick(it).equals(eskiNick, true) }) {
@@ -1365,6 +1398,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
         if (satir.startsWith(":") && komut == "QUIT") {
             val nick = onEk.substringBefore("!")
+            _vipNickler.value = _vipNickler.value - nick.lowercase()
             // Istenen nicki kullanan kisi ciktiysa nick bosaldi:
             // hemen geri almayi dene.
             if (nick.equals(istenenNick, true) &&
@@ -1583,9 +1617,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 "002", "003", "004", "005", "251", "252", "253", "254", "255",
                 "265", "266", "375", "372", "376" ->
                     mesajEkle("Sunucu", "** ${kalan.substringAfter(" :", kalan)}")
-                // 353 yukarida isleniyor; 366 (NAMES sonu) kullaniciya
-                // bilgi vermiyor, Sunucu penceresine dusmesin.
-                "353", "366" -> Unit
+                // 353 yukarida isleniyor; 366 (NAMES sonu) ve 329
+                // (kanal kurulus zamani, epoch sayisi) kullaniciya
+                // bilgi vermiyor, Sunucu penceresine ham dusmesin.
+                // 321/322/323/324/367/368 de yukarida isleniyor; bicim
+                // tutmazsa ham satir yerine sessizce yutulsun.
+                "353", "366", "329",
+                "321", "322", "323", "324", "367", "368" -> Unit
                 else -> mesajEkle("Sunucu", "** $kalan")
             }
             return
