@@ -1579,6 +1579,41 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val kod = sayisal.groupValues[1]
             val kalan = sayisal.groupValues[2].removePrefix(":")
             when (kod) {
+                // 341 davet kabul: "<kanal> <nick>" veya
+                // "<nick> <kanal>" sirasi sunucuya gore degisir.
+                "341" -> {
+                    val parca = kalan.split(" ").filter { it.isNotBlank() }
+                    val kanal = parca.firstOrNull {
+                        it.startsWith("#") || it.startsWith("&") }
+                    val nick = parca.firstOrNull { it != kanal }
+                    if (kanal != null && nick != null)
+                        mesajEkle(kanonik(kanal),
+                            "** $nick ${kanonik(kanal)} kanalına davet edildi")
+                }
+                // 443 zaten kanalda: "<nick> <kanal> :..." -
+                // kanalda tek satir, tekrarinda spam yok.
+                "443" -> {
+                    val parca = kalan.substringBefore(" :")
+                        .split(" ").filter { it.isNotBlank() }
+                    val kanal = parca.firstOrNull {
+                        it.startsWith("#") || it.startsWith("&") }
+                    val nick = parca.firstOrNull { it != kanal }
+                    if (kanal != null && nick != null)
+                        davetUyarisi(kanonik(kanal),
+                            "** $nick zaten ${kanonik(kanal)} kanalında")
+                    else davetUyarisi("Sunucu",
+                        "** Davet edilemedi: kullanıcı zaten kanalda")
+                }
+                // 401 boyle nick yok / 442 o kanalda degilsiniz.
+                "401" -> davetUyarisi("Sunucu",
+                    "** Böyle bir nick yok: ${kalan.substringBefore(" ")}")
+                "442" -> {
+                    val kanal = kalan.substringBefore(" :")
+                        .split(" ").firstOrNull {
+                            it.startsWith("#") || it.startsWith("&") }
+                    davetUyarisi("Sunucu",
+                        "** ${kanal ?: "O"} kanalında değilsiniz")
+                }
                 "311" -> {
                     val parca = kalan.split(" ")
                     if (parca.size >= 4) mesajEkle("Sunucu", "** [Whois ${parca[0]} (${parca[1]}@${parca[2]})")
@@ -1726,6 +1761,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         "** /whois nick - kullanıcı bilgisi",
                         "** /list - kanal listesi",
                         "** /kick nick [sebep] - kanaldan at",
+                        "** /invite nick [#kanal] - kanala davet et",
                         "** /op nick, /voice nick - yetki ver",
                         "** /me eylem - aktif pencerede eylem",
                         "** /ame eylem - bütün kanallarda eylem",
@@ -1755,6 +1791,26 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
                 "whois" -> if (arg.isNotBlank()) hamGonder("WHOIS $arg")
                 "list" -> kanalListesiAcVeIste()
+                // /invite nick [#kanal] (tersi /invite #kanal nick de
+                // kabul): kanal verilmezse aktif kanal kullanilir.
+                "invite", "davet" -> {
+                    val parca = arg.split(" ").filter { it.isNotBlank() }
+                    val birinciKanal = parca.firstOrNull()
+                        ?.let { it.startsWith("#") || it.startsWith("&") } == true
+                    val hedefNick = if (birinciKanal) parca.getOrElse(1) { "" }
+                        else parca.getOrElse(0) { "" }
+                    val hedefKanal = when {
+                        birinciKanal -> parca[0]
+                        parca.size >= 2 -> parca[1]
+                        aktifPencere.startsWith("#") || aktifPencere.startsWith("&") ->
+                            aktifPencere
+                        else -> ""
+                    }
+                    if (hedefNick.isBlank() || hedefKanal.isBlank()) {
+                        mesajEkle(aktifPencere,
+                            "** Kullanım: /invite nick #kanal")
+                    } else davetEt(hedefNick, hedefKanal)
+                }
                 "kick" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
                     val hedefNick = arg.substringBefore(" ")
                     val sebep = arg.substringAfter(" ", missingDelimiterValue = "Sebep belirtilmedi")
@@ -1802,6 +1858,43 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun yoksayiliyorMu(hamKullanici: String): Boolean =
         yoksayilanlar.contains(temizNick(hamKullanici).lowercase())
 
+    // Davet hata/uyari satirlari ayni metinle ust uste spam
+    // olmasin: ayni uyari 15 saniye icinde tekrar yazilmaz.
+    private val sonDavetUyarisi = mutableMapOf<String, Long>()
+    private fun davetUyarisi(pencere: String, metin: String) {
+        val simdi = System.currentTimeMillis()
+        val anahtar = pencere.lowercase() + "|" + metin.lowercase()
+        synchronized(sonDavetUyarisi) {
+            val onceki = sonDavetUyarisi[anahtar] ?: 0L
+            if (simdi - onceki < 15_000) return
+            sonDavetUyarisi[anahtar] = simdi
+        }
+        mesajEkle(pencere, metin)
+    }
+
+    // INVITE <nick> <kanal>: kendi nickine ve zaten kanalda olan
+    // kisiye davet gonderilmez (sunucu "kendinizi davet
+    // edemezsiniz / zaten kanalda" uyarisi veriyordu). Basari
+    // satiri sunucunun 341 cevabiyla yazilir.
+    fun davetEt(hedefNick: String, kanal: String) {
+        val nick = temizNick(hedefNick)
+        if (nick.isBlank() || !(kanal.startsWith("#") || kanal.startsWith("&"))) return
+        if (nick.equals(aktifNick, ignoreCase = true)) {
+            davetUyarisi(kanal, "** Kendinizi $kanal kanalına davet edemezsiniz")
+            return
+        }
+        val gercekKanal = kanonik(kanal)
+        val zatenOrada = _kanalKullanicilari.value.entries
+            .firstOrNull { it.key.equals(gercekKanal, ignoreCase = true) }
+            ?.value.orEmpty()
+            .any { temizNick(it).equals(nick, ignoreCase = true) }
+        if (zatenOrada) {
+            davetUyarisi(gercekKanal, "** $nick zaten $gercekKanal kanalında")
+            return
+        }
+        scope.launch(Dispatchers.IO) { hamGonder("INVITE $nick $gercekKanal") }
+    }
+
     fun kullaniciHareketiGonder(kanal: String, hamKullanici: String, hareket: String) {
         val temizNick = temizNick(hamKullanici)
         if (temizNick.isBlank()) return
@@ -1820,11 +1913,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 hamGonder("MODE $kanal +b $temizNick!*@*")
             }
             "Ping" -> scope.launch(Dispatchers.IO) { hamGonder("PING $temizNick") }
-            // Kullaniciyi aktif kanala davet et.
-            "Davet et" -> if (kanalMi) scope.launch(Dispatchers.IO) {
-                hamGonder("INVITE $temizNick $kanal")
-                mesajEkle(kanal, "** $temizNick $kanal kanalına davet edildi")
-            }
+            // Davet: kullanici zaten bu kanalda oldugu icin ayni
+            // kanala davet sunucuda hata veriyordu. Arayuz kanal
+            // secimi acar ve davetEt() cagirir; buraya duserse de
+            // davetEt kontrollerinden (kendi/zaten kanalda) gecer.
+            "Davet et" -> if (kanalMi) davetEt(temizNick, kanal)
             // Yoksay / yoksaymayi kaldir: /ignore ile ayni liste.
             "Yoksay", "Yoksaymayı kaldır" -> {
                 if (yoksayilanlar.contains(temizNick.lowercase())) {
