@@ -103,6 +103,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -152,6 +158,38 @@ class MainActivity : ComponentActivity() {
         val acilacakPencere =
             kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
         const val EK_PENCERE = "acilacakPencere"
+        // Mesaj girisi odakliyken ses tuslari gonderilen mesaj
+        // gecmisinde gezinir (Ali, 2026-12-20): ses ac (yon +1) bir
+        // eski mesaj, ses kis (yon -1) bir yeni mesaj. Arayuz
+        // isleyiciyi buraya yazar; true donerse tus yutulur, ses
+        // degismez. Giris odakli degilse ya da gecmis bossa false
+        // doner ve tuslar normal ses isini yapar.
+        var mesajGecmisiTusu: ((Int) -> Boolean)? = null
+    }
+
+    // Gecmis gezinmesinde yutulan ses tusunun birakilmasi da
+    // yutulsun diye son yutulan tus saklanir.
+    private var gecmisTusuYutuldu = 0
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        val yon = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> 1
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        if (yon != 0 && mesajGecmisiTusu?.invoke(yon) == true) {
+            gecmisTusuYutuldu = keyCode
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode != 0 && keyCode == gecmisTusuYutuldu) {
+            gecmisTusuYutuldu = 0
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun bildirimPenceresiniAl(intent: Intent?) {
@@ -793,6 +831,57 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var seciliUstuCizili by remember { mutableStateOf(false) }
     var tabOnEk by remember { mutableStateOf("") }
     var tabSira by remember { mutableStateOf(0) }
+    // Gonderilen mesaj gecmisi (son 50): imlec mesaj girisindeyken
+    // ses ac/kis tuslariyla eski mesajlara donulur (Ali,
+    // 2026-12-20), uzun yazi tekrar yazilmadan hatasi duzeltilir.
+    // Gecmis yalnizca bellekte tutulur, diske yazilmaz.
+    // gecmisSira null ise gezinilmiyor demektir; gezinmeye
+    // baslarken o anki taslak saklanir, ses kis ile en yeninin
+    // otesine gecince taslak geri gelir.
+    var gonderilenGecmis by remember { mutableStateOf<List<String>>(emptyList()) }
+    var gecmisSira by remember { mutableStateOf<Int?>(null) }
+    var gecmisTaslak by remember { mutableStateOf("") }
+    var mesajGirisiOdakli by remember { mutableStateOf(false) }
+    fun gecmisteGezin(yon: Int): Boolean {
+        if (!mesajGirisiOdakli || kilitli || girisEkrani ||
+            gonderilenGecmis.isEmpty()) return false
+        val sira = gecmisSira
+        if (yon > 0) {
+            // Ses ac: bir eski mesaj (en eskide durur).
+            val yeniSira = if (sira == null) {
+                gecmisTaslak = yazilanMesaj.text
+                gonderilenGecmis.lastIndex
+            } else (sira - 1).coerceAtLeast(0)
+            gecmisSira = yeniSira
+            val metin = gonderilenGecmis[yeniSira]
+            yazilanMesaj = TextFieldValue(metin, TextRange(metin.length))
+        } else {
+            // Ses kis: bir yeni mesaj. Gezinmiyorsak tus serbest,
+            // normal ses kisma isini yapar.
+            if (sira == null) return false
+            if (sira >= gonderilenGecmis.lastIndex) {
+                gecmisSira = null
+                yazilanMesaj = TextFieldValue(gecmisTaslak,
+                    TextRange(gecmisTaslak.length))
+                gecmisTaslak = ""
+            } else {
+                val yeniSira = sira + 1
+                gecmisSira = yeniSira
+                val metin = gonderilenGecmis[yeniSira]
+                yazilanMesaj = TextFieldValue(metin, TextRange(metin.length))
+            }
+        }
+        tabSira = 0
+        return true
+    }
+    // Ses tuslari activity'ye gelir; isleyici her cizimde guncel
+    // durumla yenilenir, ekran kapaninca kaldirilir.
+    androidx.compose.runtime.SideEffect {
+        MainActivity.mesajGecmisiTusu = { yon -> gecmisteGezin(yon) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { MainActivity.mesajGecmisiTusu = null }
+    }
     var sunucuDialog by remember { mutableStateOf(false) }
     var girilenSunucu by remember { mutableStateOf("") }
     // "Farkli bir sunucuya baglan" ile secilen gecici adres;
@@ -3772,7 +3861,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         color = if (geceModu) Color.White else Color.Black),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(
                         if (geceModu) Color.White else Color.Black),
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth()
+                        .onFocusChanged { mesajGirisiOdakli = it.isFocused }
+                        // Donanim klavyesi/emulatorde yukari-asagi ok
+                        // tuslari da gecmiste gezinir (ses tuslariyla
+                        // ayni is).
+                        .onPreviewKeyEvent { olay ->
+                            if (olay.type != KeyEventType.KeyDown) false
+                            else when (olay.key) {
+                                Key.DirectionUp -> gecmisteGezin(1)
+                                Key.DirectionDown -> gecmisteGezin(-1)
+                                else -> false
+                            }
+                        })
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
@@ -3799,6 +3900,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                     client.mesajVeyaKomutGonder(aktifPencere,
                         renkKodu + bicimKodu + yazilanMesaj.text)
+                    // Gonderilen yazi (renk/bicim kodu olmadan, yazildigi
+                    // gibi) gecmise girer; ayni yazi ust uste iki kez
+                    // girmez. Gezinme sifirlanir.
+                    val gonderilen = yazilanMesaj.text
+                    if (gonderilen.isNotBlank() &&
+                        gonderilenGecmis.lastOrNull() != gonderilen) {
+                        gonderilenGecmis =
+                            (gonderilenGecmis + gonderilen).takeLast(50)
+                    }
+                    gecmisSira = null
+                    gecmisTaslak = ""
                     yazilanMesaj = TextFieldValue("")
                     }
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
