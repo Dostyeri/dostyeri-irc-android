@@ -3047,7 +3047,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, sohbetKoyu, aktifDjNickler, aktifTacNickler, aktifKalkanNickler), fontSize = yaziBoyutu.sp, color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
+                    // Metin ayrıştırması satır başına önbellekte:
+                    // flood'da her yeniden çizimde tekrarlanmaz.
+                    val islenmisMetin = remember(satir, saatGoster,
+                        gecerliNick, aktifGmNickler, sohbetKoyu,
+                        aktifDjNickler, aktifTacNickler,
+                        aktifKalkanNickler) {
+                        mesajMetni(satir, saatGoster, gecerliNick,
+                            aktifGmNickler, sohbetKoyu, aktifDjNickler,
+                            aktifTacNickler, aktifKalkanNickler)
+                    }
+                    Text(islenmisMetin, fontSize = yaziBoyutu.sp, color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
