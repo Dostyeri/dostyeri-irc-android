@@ -239,12 +239,16 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
     var kalin = false
     var italik = false
     var altiCizili = false
+    var ustuCizili = false
     fun stil() = SpanStyle(
         color = on ?: Color.Unspecified,
         background = arka ?: Color.Unspecified,
         fontWeight = if (kalin) FontWeight.Bold else null,
         fontStyle = if (italik) FontStyle.Italic else null,
-        textDecoration = if (altiCizili) TextDecoration.Underline else null
+        textDecoration = TextDecoration.combine(listOfNotNull(
+            if (altiCizili) TextDecoration.Underline else null,
+            if (ustuCizili) TextDecoration.LineThrough else null
+        )).takeIf { altiCizili || ustuCizili }
     )
     while (i < ham.length) {
         when (ham[i]) {
@@ -303,8 +307,9 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
             '\u0002' -> { kalin = !kalin; i++ }
             '\u001D' -> { italik = !italik; i++ }
             '\u001F' -> { altiCizili = !altiCizili; i++ }
-            '\u000F' -> { on = null; arka = null; kalin = false; italik = false; altiCizili = false; i++ }
-            '\u0016', '\u0011', '\u001E' -> i++
+            '\u001E' -> { ustuCizili = !ustuCizili; i++ }
+            '\u000F' -> { on = null; arka = null; kalin = false; italik = false; altiCizili = false; ustuCizili = false; i++ }
+            '\u0016', '\u0011' -> i++
             else -> {
                 var j = i
                 while (j < ham.length && ham[j] !in "\u0003\u0004\u0002\u001D\u001F\u000F\u0016\u0011\u001E") j++
@@ -724,6 +729,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var hazirAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
+    var seciliKalin by remember { mutableStateOf(false) }
+    var seciliAltiCizili by remember { mutableStateOf(false) }
+    var seciliItalik by remember { mutableStateOf(false) }
+    var seciliUstuCizili by remember { mutableStateOf(false) }
     var tabOnEk by remember { mutableStateOf("") }
     var tabSira by remember { mutableStateOf(0) }
     var sunucuDialog by remember { mutableStateOf(false) }
@@ -2248,6 +2257,34 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             }
                         }
                     }
+                    Text("Metin düzenleyici")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(
+                            Triple("B", seciliKalin) { seciliKalin = !seciliKalin },
+                            Triple("U", seciliAltiCizili) { seciliAltiCizili = !seciliAltiCizili },
+                            Triple("I", seciliItalik) { seciliItalik = !seciliItalik },
+                            Triple("S", seciliUstuCizili) { seciliUstuCizili = !seciliUstuCizili }
+                        ).forEach { (harf, secili, tikla) ->
+                            Box(modifier = Modifier.size(44.dp)
+                                .background(if (secili) Pembe.copy(alpha = 0.18f)
+                                    else Color.Transparent)
+                                .border(if (secili) 2.dp else 1.dp,
+                                    if (secili) Pembe else Color.Gray)
+                                .clickable { tikla() },
+                                contentAlignment = Alignment.Center) {
+                                Text(harf, fontSize = 20.sp,
+                                    fontWeight = if (harf == "B")
+                                        FontWeight.Bold else FontWeight.Normal,
+                                    fontStyle = if (harf == "I")
+                                        FontStyle.Italic else FontStyle.Normal,
+                                    textDecoration = when (harf) {
+                                        "U" -> TextDecoration.Underline
+                                        "S" -> TextDecoration.LineThrough
+                                        else -> null
+                                    })
+                            }
+                        }
+                    }
                     // Secilen renklerin onizlemesi.
                     Box(modifier = Modifier.fillMaxWidth()
                         .background(seciliArkaRenk?.let { mircRenkleri[it] }
@@ -2255,7 +2292,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .border(1.dp, Color.Gray)
                         .padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Text("Önizleme: Merhaba herkese!",
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = if (seciliKalin) FontWeight.Bold
+                                else FontWeight.Normal,
+                            fontStyle = if (seciliItalik) FontStyle.Italic
+                                else FontStyle.Normal,
+                            textDecoration = TextDecoration.combine(listOfNotNull(
+                                if (seciliAltiCizili) TextDecoration.Underline else null,
+                                if (seciliUstuCizili) TextDecoration.LineThrough else null
+                            )).takeIf { seciliAltiCizili || seciliUstuCizili },
                             color = seciliOnRenk?.let { mircRenkleri[it] }
                                 ?: if (geceModu) Color.White else Color.Black)
                     }
@@ -3452,7 +3496,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         arka != null -> "\u000301," + arka.toString().padStart(2, '0')
                         else -> ""
                     }
-                    client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj.text)
+                    val bicimKodu = if (yazilanMesaj.text.trim()
+                            .startsWith("/")) "" else buildString {
+                        if (seciliKalin) append('\u0002')
+                        if (seciliItalik) append('\u001D')
+                        if (seciliAltiCizili) append('\u001F')
+                        if (seciliUstuCizili) append('\u001E')
+                    }
+                    client.mesajVeyaKomutGonder(aktifPencere,
+                        renkKodu + bicimKodu + yazilanMesaj.text)
                     yazilanMesaj = TextFieldValue("")
                     }
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
