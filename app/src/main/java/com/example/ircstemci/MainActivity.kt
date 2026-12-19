@@ -277,9 +277,15 @@ private val nickRenkleri = listOf(
 // onlarin mesajlarinda nickten sonra sari [SM] etiketi cikar.
 // djNickler: #Radyo kanalinda op (@ ve ustu) olanlar; kulaklik 🎧
 // eki her yerde (tum kanal/ozel mesajlarinda) cikar.
+// tacNickler: bakilan kanalda ~ (kanal sahibi/kurucu) olanlar; 👑
+// sadece o kanalin mesajlarinda cikar, baska kanalda/ozelde cikmaz.
+// vipNickler: G-Bot duyurusuyla taninan VIP/Gold kullanicilar; ⭐
+// sadece yetki isareti (👑/[SM]/🎧) yoksa cikar.
 fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                gmNickler: Set<String> = emptySet(), geceModu: Boolean = false,
-               djNickler: Set<String> = emptySet()): AnnotatedString {
+               djNickler: Set<String> = emptySet(),
+               tacNickler: Set<String> = emptySet(),
+               vipNickler: Set<String> = emptySet()): AnnotatedString {
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
     // Vurgu sadece nick kelime olarak gecince (baska kelimenin parcasiysa degil).
@@ -321,6 +327,9 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                 val nick = govde.substring(1, govde.indexOf(") "))
                 val renk = nickRenkleri[kotlin.math.abs(nick.lowercase().hashCode()) % nickRenkleri.size]
                 withStyle(SpanStyle(color = renk, fontWeight = FontWeight.Bold)) { append("($nick) ") }
+                if (nick.lowercase() in tacNickler) {
+                    append("👑 ")
+                }
                 if (nick.lowercase() in gmNickler) {
                     withStyle(SpanStyle(
                         color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
@@ -330,6 +339,12 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                     withStyle(SpanStyle(
                         color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
                         fontWeight = FontWeight.Bold)) { append("🎧 ") }
+                }
+                if (nick.lowercase() in vipNickler &&
+                    nick.lowercase() !in tacNickler &&
+                    nick.lowercase() !in gmNickler &&
+                    nick.lowercase() !in djNickler) {
+                    append("⭐ ")
                 }
                 append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
             }
@@ -483,6 +498,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val pencereMesajlari by client.pencereMesajlari.collectAsState()
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
     val ekSirasi by client.ekSirasi.collectAsState()
+    val vipNickler by client.vipNickler.collectAsState()
     val okunmamis by client.okunmamis.collectAsState()
     val vurgulu by client.vurgulu.collectAsState()
     val girisler by client.girisler.collectAsState()
@@ -642,7 +658,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 baglanti.inputStream.use { sinirliOku(it, 16_384) }
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 11) {
+            if (surum > 12) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1001,6 +1017,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // gelebilir; yetki, on eklerin icinde aranir (sadece basta degil).
     fun onEkler(uye: String): String = uye.takeWhile { it in "~&@%+" }
     fun halfopMu(uye: String): Boolean = '%' in onEkler(uye)
+    fun kurucuMu(uye: String): Boolean = '~' in onEkler(uye)
     fun radyoOpMu(uye: String): Boolean = onEkler(uye).any { it in "~&@" }
     // Halfop (%) kullanicilarin nickleri: mesajlarda [SM] etiketi icin.
     // Herhangi bir kanalda % olanlar: ozel pencere sekmesi/mesaji icin.
@@ -1067,13 +1084,39 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return smAdaylari(pencere)
             .filter { ekSecimi(it, true, it in djler).first }.toSet()
     }
+    // 👑 adaylari: sadece bakilan kanalda ~ (kanal sahibi/kurucu)
+    // olanlar. Baska kanalda, ozel pencerede/sekmede tac cikmaz.
+    fun tacNickleri(pencere: String): Set<String> =
+        if (pencere.startsWith("#") || pencere.startsWith("&"))
+            kanalKullanicilari[pencere].orEmpty()
+                .filter { kurucuMu(it) }
+                .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+                .toSet()
+        else emptySet()
     fun djNickleri(pencere: String): Set<String> {
         val smler = smAdaylari(pencere)
+        // #Radyo'da ~ olan kisi 🎧 yerine 👑 alir (tac oncelikli);
+        // & admin ve @ op 🎧 almaya devam eder. Baska baglamlarda
+        // 🎧 kurali ve [SM]/🎧 son-ek secimi aynen korunur.
+        val taclar = if (radyoKanaliMi(pencere)) tacNickleri(pencere)
+            else emptySet()
         return djAdaylari(pencere)
+            .filter { it !in taclar }
             .filter { ekSecimi(it, it in smler, true).second }.toSet()
     }
+    // ⭐ adaylari: kanalda taninan butun VIP'ler, ozelde sadece
+    // pencere sahibi VIP ise. Yetki isareti varsa mesajMetni,
+    // kullanici listesi ve sekme yildizi bastirir.
+    fun vipYildizNickleri(pencere: String): Set<String> =
+        if (pencere.startsWith("#") || pencere.startsWith("&"))
+            vipNickler
+        else if (pencere != "Sunucu" && pencere.lowercase() in vipNickler)
+            setOf(pencere.lowercase())
+        else emptySet()
     val aktifGmNickler = gmNickleri(aktifPencere)
     val aktifDjNickler = djNickleri(aktifPencere)
+    val aktifTacNickler = tacNickleri(aktifPencere)
+    val aktifVipNickler = vipYildizNickleri(aktifPencere)
     val listState = rememberLazyListState()
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
@@ -1311,14 +1354,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 add("Halfop al (-h)"); add("Voice al (-v)")
             }
         }
-        // Baslikta hedef nick, [SM]/kulaklik ekiyle (kullanici
+        // Baslikta hedef nick, 👑/[SM]/kulaklik ekiyle (kullanici
         // listesindeki gorunumun aynisi).
         val baslikMetni = buildAnnotatedString {
             append("Hareketler: ")
             append(hedefHam.trim())
+            val baslikTac = kurucuMu(hedefHam.trim())
+            if (baslikTac) append("👑")
             val (baslikSm, baslikDj) = ekSecimi(hedefNick,
                 halfopMu(hedefHam.trim()),
-                hedefNick.lowercase() in radyoOpNickler)
+                hedefNick.lowercase() in radyoOpNickler &&
+                    !(baslikTac && radyoKanaliMi(aktifPencere)))
             if (baslikSm) {
                 withStyle(SpanStyle(
                     color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
@@ -1328,6 +1374,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 withStyle(SpanStyle(
                     color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
                     fontWeight = FontWeight.Bold)) { append("🎧") }
+            }
+            if (!baslikTac && !baslikSm && !baslikDj &&
+                !hedefNick.equals("G-Bot", ignoreCase = true) &&
+                hedefNick.lowercase() in vipNickler) {
+                append("⭐")
             }
         }
         AlertDialog(
@@ -1515,7 +1566,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     LazyColumn(modifier = Modifier.height(400.dp)) {
                         items(eslesenler) { (sira, satir) ->
                             Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler,
-                                geceModu, aktifDjNickler),
+                                geceModu, aktifDjNickler, aktifTacNickler,
+                                aktifVipNickler),
                                 fontSize = yaziBoyutu.sp,
                                 modifier = Modifier.fillMaxWidth()
                                     .clickable {
@@ -2509,7 +2561,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         color = when {
                                 vurgulu.contains(pencere) -> Color(0xFF76FF03)
                                 okunmamis.contains(pencere) ->
-                                    if (geceModu) Color(0xFFFF5252) else Color(0xFFFF1744)
+                                    if (geceModu) Color(0xFFFF6B6B) else Color(0xFFFF4757)
                                 girisler.contains(pencere) -> Color(0xFFFFC107)
                                 sethSekmesi -> Color(0xFFFFD778)
                                 else -> Color.White
@@ -2520,6 +2572,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                     if (djSekmesi) {
                         Text("🎧", fontSize = (yaziBoyutu + 1).sp)
+                    }
+                    if (ozelSekme && !smSekmesi && !djSekmesi &&
+                        pencere.lowercase() in vipNickler) {
+                        Text("⭐", fontSize = (yaziBoyutu + 1).sp)
                     }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -2656,7 +2712,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Column(modifier = Modifier.align(Alignment.BottomStart)
                             .padding(bottom = 4.dp)) {
                             pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu)), fontSize = yaziBoyutu.sp,
+                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu), tacNickleri(komsu), vipYildizNickleri(komsu)), fontSize = yaziBoyutu.sp,
                                     color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                             }
@@ -2685,7 +2741,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler, aktifTacNickler, aktifVipNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -2725,16 +2781,29 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         // Seth: kirmizi, egik/cursive, kalin (prefix korunur)
                         val sethUye = uye.trimStart('~', '&', '@', '%', '+')
                             .equals("Seth", ignoreCase = true)
-                        // Halfop (%) kullanicilara sari [SM] etiketi;
-                        // #Radyo'da op (@ ve ustu) olanlara kulaklik 🎧
-                        // eki HER kanalin listesinde. Ikisi de varsa
-                        // sadece son alinan yetkinin eki gorunur.
+                        // Kanal sahibi (~) sadece bu kanalin listesinde
+                        // 👑 alir. Halfop (%) kullanicilara sari [SM]
+                        // etiketi; #Radyo'da op (@ ve ustu) olanlara
+                        // kulaklik 🎧 eki HER kanalin listesinde.
+                        // #Radyo'da ~ ise 🎧 yerine 👑 gorunur;
+                        // &/@ 🎧 almaya devam eder. [SM]/🎧 ikisi de
+                        // varsa sadece son alinan yetkinin eki gorunur.
                         val uyeNick = uye.trimStart('~', '&', '@', '%', '+')
-                        val (uyeSm, uyeDj) = ekSecimi(uyeNick,
-                            halfopMu(uye),
-                            uyeNick.lowercase() in radyoOpNickler)
+                        // G-Bot guvenlik botu: 🛡️ kalkan SADECE kanal
+                        // kullanici listesinde, tek isaret olarak
+                        // (👑/[SM]/🎧 bastirilir). Mesajlarda, ozel
+                        // pencerede/sekmede kalkan cikmaz.
+                        val gBotUye = uyeNick.equals("G-Bot", ignoreCase = true)
+                        val uyeTac = !gBotUye && kurucuMu(uye)
+                        val (uyeSm, uyeDj) = if (gBotUye) false to false
+                            else ekSecimi(uyeNick,
+                                halfopMu(uye),
+                                uyeNick.lowercase() in radyoOpNickler &&
+                                    !(uyeTac && radyoKanaliMi(aktifPencere)))
                         val uyeMetni = buildAnnotatedString {
                             append(uye)
+                            if (gBotUye) append("🛡️")
+                            if (uyeTac) append("👑")
                             if (uyeSm) {
                                 withStyle(SpanStyle(
                                     color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
@@ -2744,6 +2813,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 withStyle(SpanStyle(
                                     color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
                                     fontWeight = FontWeight.Bold)) { append("🎧") }
+                            }
+                            if (!gBotUye && !uyeTac && !uyeSm && !uyeDj &&
+                                uyeNick.lowercase() in vipNickler) {
+                                append("⭐")
                             }
                         }
                         Text(uyeMetni, fontSize = if (sethUye) (yaziBoyutu + 5).sp else (yaziBoyutu + 3).sp,
