@@ -676,6 +676,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var istenenNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
     private var yedekNick: String = ""
     private var yedekDenendi = false
+    // Nick dolu (433) sirasinda denenen nickler (kucuk harf):
+    // asil -> yedek -> asil_ -> asil__ ... Ayni nick ikinci kez
+    // denenmez (yedek, asil_ ile ayniysa bile sira ilerler).
+    private val denenenNickler = mutableSetOf<String>()
     private var kayitTamam = false
     // Otomatik away: son mesaj yazma zamani + away durumu.
     @Volatile private var sonYazmaZamani = System.currentTimeMillis()
@@ -706,11 +710,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var sonNickServSifresi = ""
     private var sonOperSifresi = ""
     private var sonOzelKomutlar = ""
-    // Otomatik yeniden baglanma: bekleme giderek artar
-    // (2, 4, 8, ... en cok 60 sn), sonra dakikada bir devam
-    // eder; vazgecilmez. Elle baglanma sayaci sifirlar; kayit
+    // Otomatik yeniden baglanma (gece/gunduz fark etmez):
+    // ilk 5 deneme kisa aralikla (2, 4, 8, 16, 32 sn),
+    // sonrasi 5 dakikada bir sonsuza kadar devam eder;
+    // vazgecilmez. Elle baglanma sayaci sifirlar; kayit
     // tamamlaninca (001) da sifirlanir. Kullanici kesince
-    // bagliKal=false olur; servis/wake lock kapanir.
+    // (Cikis / Tum Kes / /quit) bagliKal=false olur;
+    // servis/wake lock kapanir.
     private var yenidenBaglanmaDenemesi = 0
     // Elle /away ile konulan away: oto-away bunu kaldirmaz,
     // mesaj yazinca da kendiliginden kalkmaz.
@@ -822,6 +828,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         yedekNick = alternatifNick.trim()
             .ifBlank { ayarlar?.getString("yedekNick", "")?.trim() ?: "" }
         yedekDenendi = false
+        synchronized(denenenNickler) {
+            denenenNickler.clear()
+            denenenNickler.add(aktifNick.lowercase())
+        }
         kayitTamam = false
         synchronized(notifyKilidi) { notifyDurumu.clear() }
         kickGeriGirisJoblari.values.forEach { it.cancel() }
@@ -1068,17 +1078,24 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 if (bagliKal) {
                     yenidenBaglanmaDenemesi++
                     run {
-                        // Vazgecme yok: gece boyu kopmalarda 10
-                        // denemede durmak baglantiyi sabaha kadar
-                        // olu birakiyordu. Bekleme 2 sn'den 60
-                        // sn'ye cikar, sonra dakikada bir denemeye
-                        // devam eder; boylece ag geri gelince
-                        // baglanti en gec ~1 dk icinde doner.
-                        // Kullanici keserse bagliKal=false olur.
-                        val beklemeSn = minOf(
-                            2L shl minOf(yenidenBaglanmaDenemesi - 1, 5), 60L)
+                        // Vazgecme yok (Ali'nin kurali): gece/
+                        // gunduz fark etmez, baglanti dusunce
+                        // otomatik baglanilir. Ilk 5 deneme kisa
+                        // aralikla (2, 4, 8, 16, 32 sn); 5 deneme
+                        // de tutmazsa uygulama acik kaldigi surece
+                        // 5 dakikada bir sonsuza kadar denenir.
+                        // Kullanici keserse (Cikis / Tum Kes /
+                        // /quit) bagliKal=false olur, deneme durur.
+                        val beklemeSn =
+                            if (yenidenBaglanmaDenemesi <= 5)
+                                2L shl (yenidenBaglanmaDenemesi - 1)
+                            else 300L
+                        val beklemeYazisi =
+                            if (beklemeSn >= 60L)
+                                "${beklemeSn / 60} dakika"
+                            else "$beklemeSn saniye"
                         mesajEkle("Sunucu",
-                            "*** $beklemeSn saniye içinde yeniden bağlanılıyor " +
+                            "*** $beklemeYazisi içinde yeniden bağlanılıyor " +
                             "(deneme $yenidenBaglanmaDenemesi)...")
                         scope.launch(Dispatchers.IO) {
                             kotlinx.coroutines.delay(beklemeSn * 1000)
@@ -1860,11 +1877,27 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 // kalir, sessizce vazgecilir (periyodik deneme surer).
                 return
             }
-            val alt = if (!yedekDenendi && yedekNick.isNotBlank() &&
-                !yedekNick.equals(denenen, true)) {
-                yedekDenendi = true
-                yedekNick
-            } else denenen + "_"
+            // Sira: asil nick doluysa yedek nick, o da doluysa
+            // asil nickin sonuna _ eklenir (gerekirse tekrar _):
+            // asil -> yedek -> asil_ -> asil__ ...
+            val alt = synchronized(denenenNickler) {
+                denenenNickler.add(denenen.lowercase())
+                val secilen = if (!yedekDenendi && yedekNick.isNotBlank() &&
+                    yedekNick.lowercase() !in denenenNickler) {
+                    yedekDenendi = true
+                    yedekNick
+                } else {
+                    var cizgi = 1
+                    var aday = istenenNick + "_".repeat(cizgi)
+                    while (aday.lowercase() in denenenNickler) {
+                        cizgi++
+                        aday = istenenNick + "_".repeat(cizgi)
+                    }
+                    aday
+                }
+                denenenNickler.add(secilen.lowercase())
+                secilen
+            }
             aktifNick = alt
             scope.launch(Dispatchers.IO) { hamGonder("NICK $alt") }
             mesajEkle("Sunucu", "** Nick kullanımda, $alt deneniyor")
@@ -2195,6 +2228,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     aktifNick = arg.substringBefore(" ")
                     istenenNick = aktifNick
                     yedekDenendi = false
+                    synchronized(denenenNickler) {
+                        denenenNickler.clear()
+                        denenenNickler.add(aktifNick.lowercase())
+                    }
                     hamGonder("NICK $aktifNick")
                 }
                 "whois" -> if (arg.isNotBlank()) hamGonder("WHOIS $arg")
