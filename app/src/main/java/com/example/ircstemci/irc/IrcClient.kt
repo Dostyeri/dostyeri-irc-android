@@ -82,39 +82,35 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // "MODE #kanal +k sifre" satiri ve benzerleri merkezi olarak
     // maskelenir; boylece yeni bir yankı yolu eklense de sifre
     // goruntu/log/paylasim katmanina ulasmaz.
+    // Regex'ler bir kez derlenir: flood'da her satirda yeniden
+    // derlemek kasmanin ana sebeplerindendi.
+    private val maskeDesenleri = listOf(
+        Regex("(?i)\\b(IDENTIFY|REGISTER)\\s+.+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)\\b(PASS)\\s*:?\\s*\\S+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)\\b(OPER\\s+\\S+)\\s+\\S+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)\\b(SET\\s+PASSWORD|SETPASS)\\s+.+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)\\b(GHOST|RECOVER|RELEASE|DROP|REGAIN)\\s+(\\S+)\\s+.+") to
+            { g: List<String> -> "${g[1]} ${g[2]} ***" },
+        Regex("(?i)\\b(PASSWD|PASSWORD|AUTH)\\s+.+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)\\b(JOIN\\s+\\S+)\\s+\\S+") to { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)(\\bMODE\\s+\\S+\\s+[+-][A-Za-z]*k[A-Za-z]*)\\s+.+") to
+            { g: List<String> -> "${g[1]} ***" },
+        Regex("(?i)([+-][A-Za-z]*k[A-Za-z]*)\\s+.+?(?=\\s+modunu ayarladı)") to
+            { g: List<String> -> "${g[1]} ***" }
+    )
+    private val maskeAnahtarlari = listOf("identify", "register", "pass",
+        "oper", "setpass", "ghost", "recover", "release", "drop",
+        "regain", "passwd", "password", "auth", "join", "mode",
+        "modunu ayarladı")
+
     private fun hassasBilgileriMaskele(satir: String): String {
+        // Hizli yol: anahtar kelime yoksa hicbir desen calismaz.
+        val kucuk = satir.lowercase()
+        if (maskeAnahtarlari.none { it in kucuk }) return satir
         var sonuc = satir
-        // IDENTIFY/REGISTER sonrasi her sey sifre kabul edilir
-        // (bazi servislerde "IDENTIFY nick sifre" bicimi de var).
-        sonuc = Regex("(?i)\\b(IDENTIFY|REGISTER)\\s+.+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // PASS sifre / PASS :sifre / PASS : sifre bicimleri.
-        sonuc = Regex("(?i)\\b(PASS)\\s*:?\\s*\\S+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        sonuc = Regex("(?i)\\b(OPER\\s+\\S+)\\s+\\S+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // NickServ SET PASSWORD yeniSifre / SETPASS bicimleri.
-        sonuc = Regex("(?i)\\b(SET\\s+PASSWORD|SETPASS)\\s+.+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // GHOST/RECOVER nick sifre: nick kalir, sifre maskelenir.
-        sonuc = Regex("(?i)\\b(GHOST|RECOVER|RELEASE|DROP|REGAIN)\\s+(\\S+)\\s+.+")
-            .replace(sonuc) { "${it.groupValues[1]} ${it.groupValues[2]} ***" }
-        // Diger sifre tasiyan bicimler: PASSWD/PASSWORD/AUTH sonrasi.
-        sonuc = Regex("(?i)\\b(PASSWD|PASSWORD|AUTH)\\s+.+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // JOIN #kanal anahtar: anahtar logda gorunmesin.
-        sonuc = Regex("(?i)\\b(JOIN\\s+\\S+)\\s+\\S+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // MODE #kanal +k sifre / +lk limit sifre: k iceren mod
-        // grubundan sonraki parametrelerin tamami maskelenir.
-        sonuc = Regex("(?i)(\\bMODE\\s+\\S+\\s+[+-][A-Za-z]*k[A-Za-z]*)\\s+.+")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
-        // Sunucu yankisinin uygulama bicimi:
-        // "** nick, +k sifre modunu ayarladı"
-        // Birden cok parametre varsa da (örn. +lk 50 sifre) mod
-        // grubundan "modunu ayarladı" oncesine kadar her sey gider.
-        sonuc = Regex("(?i)([+-][A-Za-z]*k[A-Za-z]*)\\s+.+?(?=\\s+modunu ayarladı)")
-            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        for ((desen, degistir) in maskeDesenleri) {
+            sonuc = desen.replace(sonuc) { degistir(it.groupValues) }
+        }
         return sonuc
     }
 
@@ -161,14 +157,25 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // kaybolmaz; ortak kuyruk/bas kisim bir kez yazilir.
     private fun logKaydet(pencere: String, mesajlar: List<String>) {
         val kayit = kayitlar ?: return
+        // Satirlar bellekte zaten maskeli; 400 satiri her kayitta
+        // yeniden maskelemek flood'da kasmaya yol aciyordu.
         val yazilacak = logaYazilacaklar(pencere, mesajlar)
-            .map { hassasBilgileriMaskele(it) }
         val eski = kayit.getString(pencere, null)
             ?.takeIf { it.isNotBlank() }?.lines().orEmpty()
-        val ortak = (minOf(eski.size, yazilacak.size) downTo 0)
-            .firstOrNull { k ->
-                eski.takeLast(k) == yazilacak.take(k)
-            } ?: 0
+        // Ortak kisim: eski kaydın son satirinin yazilacak icindeki
+        // yerinden geriye dogru eslesme aranir (karesel karsilastirma yok).
+        var ortak = 0
+        if (eski.isNotEmpty() && yazilacak.isNotEmpty()) {
+            val sonSatir = eski.last()
+            for (i in yazilacak.indices) {
+                if (yazilacak[i] == sonSatir) {
+                    var k = 0
+                    while (k <= i && k < eski.size &&
+                        eski[eski.size - 1 - k] == yazilacak[i - k]) k++
+                    if (k == i + 1) ortak = i + 1
+                }
+            }
+        }
         val birlesik = (eski + yazilacak.drop(ortak)).takeLast(200)
         if (birlesik.isNotEmpty()) {
             kayit.edit().putString(pencere,
@@ -177,6 +184,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     }
 
     fun loglariTazele() {
+        bekleyenMesajlariIsle()
         if (kayitlar == null) return
         for ((pencere, mesajlar) in _pencereMesajlari.value) {
             if (mesajlar.isNotEmpty() && logAcikMi(pencere)) {
@@ -221,6 +229,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // Log anahtari acik da olsa kapali da olsa silme calisir;
     // anahtar durumuna bakilmaz.
     fun logSil(pencere: String) {
+        bekleyenMesajlariIsle()
         kayitlar?.edit()?.remove(pencere)?.apply()
         sonKayitZamani.remove(pencere)
         logDisiSatirlar.remove(pencere)
@@ -364,6 +373,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     ) {
         val hedef = kanonik(pencere.trim())
         if (hedef.isBlank() || aktifPencereMi(hedef)) return
+        // Zaten isaretliyse yeni kume uretme (flood'da her mesajda
+        // arayuz yeniden ciziliyordu).
+        if (akis.value.contains(hedef)) return
         // Ayni pencerenin farkli buyuk/kucuk harfli eski kaydi kalmasin;
         // sekme listesinde gorunen kanonik ad kullanilsin.
         akis.value = akis.value.filterNot { it.equals(hedef, ignoreCase = true) }.toSet() + hedef
@@ -394,6 +406,19 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var globalSayac = 0
     private val sonNamesZamani = mutableMapOf<String, Long>()
     private val sonKayitZamani = mutableMapOf<String, Long>()
+
+    // Flood'da mesajlar toplu islenir: satirlar bekleyen kuyruga
+    // girer, en fazla 80 ms'de bir tek StateFlow guncellemesiyle
+    // pencerelere islenir. Tek mesajda gecikme hissedilmez,
+    // saniyede onlarca mesajda arayuz kasmaz.
+    private val bekleyenMesajlar =
+        mutableMapOf<String, MutableList<String>>()
+    private val bekleyenKilidi = Any()
+    private var bekleyenPlanlandi = false
+    private var sonMesajIsleme = 0L
+    // MODE sonrasi NAMES istekleri kanal basina birlestirilir:
+    // G-Bot temizliginde her MODE icin ayri NAMES gitmez.
+    private val namesIsleri = mutableMapOf<String, Job>()
 
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
     val sonOzelMesaj: StateFlow<Pair<String, String>?> = _sonOzelMesaj.asStateFlow()
@@ -1083,6 +1108,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     }
 
     fun pencereKapat(pencereHam: String) {
+        bekleyenMesajlariIsle()
         val pencere = kanonik(pencereHam.trim())
         if (pencere == "Sunucu") return
         kickGeriGirisIptal(pencere)
@@ -1122,6 +1148,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // isleyicisinde ayrica guncellenir).
     private fun ozelPencereyiYenidenAdlandir(eskiNick: String,
                                              yeniNick: String) {
+        bekleyenMesajlariIsle()
         if (yeniNick.startsWith("#") || yeniNick.startsWith("&") ||
             yeniNick.equals("Sunucu", true) ||
             yeniNick.equals("Global", true)) return
@@ -1307,10 +1334,21 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun temizNick(ham: String): String =
         ham.trim().trimStart('~', '&', '@', '%', '+')
 
-    private fun renkKodlariniTemizle(metin: String): String =
-        metin.replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
-            .replace(Regex("\u0004([0-9A-Fa-f]{6})?(,[0-9A-Fa-f]{6})?"), "")
-            .replace(Regex("[\u0002\u0004\u0011\u001D\u001E\u001F\u000F\u0016]"), "")
+    private val listeSatiriDeseni =
+        Regex("^:\\S+ 322 \\S+ (\\S+) (\\d+) ?:(.*)$")
+    private val renkKoduDeseni = Regex("\u0003\\d{0,2}(,\\d{0,2})?")
+    private val hexRenkDeseni =
+        Regex("\u0004([0-9A-Fa-f]{6})?(,[0-9A-Fa-f]{6})?")
+    private val bicimKoduDeseni =
+        Regex("[\u0002\u0004\u0011\u001D\u001E\u001F\u000F\u0016]")
+
+    private fun renkKodlariniTemizle(metin: String): String {
+        if (metin.none { it.code in setOf(3, 4, 2, 17, 29, 30, 31, 15, 22) })
+            return metin
+        return metin.replace(renkKoduDeseni, "")
+            .replace(hexRenkDeseni, "")
+            .replace(bicimKoduDeseni, "")
+    }
 
     // VIP/Gold duyurusu sadece G-Bot'tan gelirse gecerli. Duyuru
     // renkli gelebilir; once mIRC renk/bicim kodlari temizlenir.
@@ -1330,12 +1368,21 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // Mention sadece nick kelime olarak gecince: renk kodlari atilir,
     // nick baska bir kelimenin/nickin parcasiysa (orn. icinde geciyorsa)
     // mention sayilmaz. Boylece konu/bot satirlari yanlis uyari uretmez.
-    private fun nickGeciyorMu(metin: String): Boolean {
-        if (aktifNick.isBlank()) return false
-        val temiz = renkKodlariniTemizle(metin)
+    private var mentionDesenCache: Pair<String, Regex>? = null
+    private fun mentionDeseni(): Regex {
+        val mevcut = mentionDesenCache
+        if (mevcut != null && mevcut.first == aktifNick) return mevcut.second
         val desen = Regex("(?i)(?<![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])" +
             Regex.escape(aktifNick) + "(?![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])")
-        return desen.containsMatchIn(temiz)
+        mentionDesenCache = aktifNick to desen
+        return desen
+    }
+
+    private fun nickGeciyorMu(metin: String): Boolean {
+        if (aktifNick.isBlank()) return false
+        if (!metin.contains(aktifNick, ignoreCase = true)) return false
+        val temiz = renkKodlariniTemizle(metin)
+        return mentionDeseni().containsMatchIn(temiz)
     }
 
     private fun yetkiSirasi(ham: String): Int {
@@ -1486,7 +1533,14 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             if (hedef.startsWith("#") || hedef.startsWith("&")) {
                 mesajEkle(hedef, "** $gonderen, $degisiklik modunu ayarladı")
                 girisIsaretle(hedef)
-                scope.launch(Dispatchers.IO) { hamGonder("NAMES $hedef") }
+                // NAMES birlestirme: 1,5 sn icindeki MODE'lar tek
+                // NAMES istegiyle cevaplanir (kullanici listesi
+                // yine guncellenir, sadece toplu).
+                namesIsleri.remove(hedef.lowercase())?.cancel()
+                namesIsleri[hedef.lowercase()] = scope.launch(Dispatchers.IO) {
+                    kotlinx.coroutines.delay(1500)
+                    hamGonder("NAMES $hedef")
+                }
                 // Kanal ayarlari ekrani bu kanali gosteriyorsa modlari
                 // tazele ki anahtarlar gercek durumu gostersin.
                 if (_kanalModlari.value?.kanal?.equals(hedef, true) == true) {
@@ -1745,7 +1799,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
         // Kanal listesi cevabi: 321 baslangic, 322 kanal satiri,
         // 323 son. Sunucu penceresine ham satir dusmez.
-        val listeSatiri = Regex("^:\\S+ 322 \\S+ (\\S+) (\\d+) ?:(.*)$").find(satir)
+        val listeSatiri = if (komut == "322")
+            listeSatiriDeseni.find(satir) else null
         if (listeSatiri != null) {
             val kanalAdi = listeSatiri.groupValues[1]
             val sayi = listeSatiri.groupValues[2].toIntOrNull() ?: 0
@@ -2363,6 +2418,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     private fun pencereEkle(pencereHam: String) {
         val pencere = kanonik(pencereHam)
+        // Hizli yol: pencere zaten aciksa ana is parcacigina
+        // is gonderme (flood'da her mesajda oluyordu).
+        if (_pencereler.value.contains(pencere) &&
+            _pencereMesajlari.value.containsKey(pencere)) return
         scope.launch(Dispatchers.Main) {
             var p2 = _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
             // Bu istek kuyruktayken pencere yeniden adlandirildiysa
@@ -2390,30 +2449,74 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
+    private var saatDamgasiCache: Pair<Long, String>? = null
+    private fun saatDamgasi(): String {
+        val dakika = System.currentTimeMillis() / 60000
+        val mevcut = saatDamgasiCache
+        if (mevcut != null && mevcut.first == dakika) return mevcut.second
+        val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
+        saatDamgasiCache = dakika to saat
+        return saat
+    }
+
     private fun mesajEkle(pencereHam: String, satirHam: String) {
         val pencere = kanonik(pencereHam)
         val satir = hassasBilgileriMaskele(satirHam)
-        val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
-        val damgali = "[$saat] $satir"
+        val damgali = "[${saatDamgasi()}] $satir"
         pencereEkle(pencere)
-        var mevcut = _pencereMesajlari.value[pencere].orEmpty()
-        if (mevcut.isEmpty() && logAcikMi(pencere)) {
-            val eski = kayitlar?.getString(pencere, null)
-            if (!eski.isNullOrBlank()) mevcut = eski.lines()
-                .map { hassasBilgileriMaskele(it) }
+        val simdi = System.currentTimeMillis()
+        var hemenIsle = false
+        var planla = false
+        synchronized(bekleyenKilidi) {
+            bekleyenMesajlar.getOrPut(pencere) { mutableListOf() }
+                .add(damgali)
+            if (simdi - sonMesajIsleme >= 80) hemenIsle = true
+            else if (!bekleyenPlanlandi) {
+                bekleyenPlanlandi = true
+                planla = true
+            }
         }
-        val yeni = (mevcut + damgali).takeLast(400)
-        _pencereMesajlari.value = _pencereMesajlari.value + (pencere to yeni)
-        if (!logAcikMi(pencere)) {
-            // Log kapaliyken gelen satir, anahtar tekrar
-            // acilinca da loga yazilmasin.
-            logDisiIsaretle(pencere, damgali)
+        if (hemenIsle) bekleyenMesajlariIsle()
+        else if (planla) scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(80)
+            synchronized(bekleyenKilidi) { bekleyenPlanlandi = false }
+            bekleyenMesajlariIsle()
         }
-        val simdiKayit = System.currentTimeMillis()
-        if (logAcikMi(pencere) && simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
-            sonKayitZamani[pencere] = simdiKayit
-            logKaydet(pencere, yeni)
+    }
+
+    // Bekleyen satirlari tek StateFlow guncellemesiyle isler.
+    private fun bekleyenMesajlariIsle() {
+        val islenecek: Map<String, List<String>>
+        synchronized(bekleyenKilidi) {
+            if (bekleyenMesajlar.isEmpty()) return
+            islenecek = bekleyenMesajlar.mapValues { it.value.toList() }
+            bekleyenMesajlar.clear()
+            sonMesajIsleme = System.currentTimeMillis()
         }
+        var harita = _pencereMesajlari.value
+        for ((pencere, satirlar) in islenecek) {
+            var mevcut = harita[pencere].orEmpty()
+            val logAcik = logAcikMi(pencere)
+            if (mevcut.isEmpty() && logAcik) {
+                val eski = kayitlar?.getString(pencere, null)
+                if (!eski.isNullOrBlank()) mevcut = eski.lines()
+                    .map { hassasBilgileriMaskele(it) }
+            }
+            val yeni = (mevcut + satirlar).takeLast(400)
+            harita = harita + (pencere to yeni)
+            if (!logAcik) {
+                // Log kapaliyken gelen satirlar, anahtar tekrar
+                // acilinca da loga yazilmasin.
+                satirlar.forEach { logDisiIsaretle(pencere, it) }
+            } else {
+                val simdiKayit = System.currentTimeMillis()
+                if (simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
+                    sonKayitZamani[pencere] = simdiKayit
+                    logKaydet(pencere, yeni)
+                }
+            }
+        }
+        _pencereMesajlari.value = harita
     }
 
     private fun kullaniciEkle(kanal: String, nick: String) {
