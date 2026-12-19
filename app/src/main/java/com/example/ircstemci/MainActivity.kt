@@ -76,6 +76,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -1321,10 +1323,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
     var kayma by remember { mutableFloatStateOf(0f) }
-    var mesajAlaniGenisligi by remember { mutableStateOf(0) }
     var kaymaAnimasyonu by remember { mutableStateOf<Job?>(null) }
+    var toplamGenisligi by remember { mutableStateOf(0) }
+    // Pencere degisince liste animasyonla yukari/asagi ziplamasin:
+    // yeni pencere dogrudan en son mesajda (en altta) acilir.
+    // Ayni pencerede yeni mesaj gelince yumusak kayma surer.
+    var oncekiPencere by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(aktifMesajlar.size, aktifPencere) {
-        if (aktifMesajlar.isNotEmpty()) listState.animateScrollToItem(aktifMesajlar.size - 1)
+        if (aktifMesajlar.isEmpty()) {
+            oncekiPencere = aktifPencere
+        } else if (oncekiPencere != aktifPencere) {
+            oncekiPencere = aktifPencere
+            listState.scrollToItem(aktifMesajlar.size - 1, Int.MAX_VALUE)
+        } else {
+            listState.animateScrollToItem(aktifMesajlar.size - 1)
+        }
     }
 
     val kanalModlari by client.kanalModlari.collectAsState()
@@ -2896,14 +2909,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         var sekmeMesafeIleri by remember { mutableFloatStateOf(0f) }
         var sekmeMesafeGeri by remember { mutableFloatStateOf(0f) }
         var kaydirmaIleGecis by remember { mutableStateOf(false) }
-        LaunchedEffect(kayma, aktifPencere) {
-            val basX = sekmeBasX
-            val sira = pencereler.indexOf(aktifPencere)
-            if (kayma != 0f && basX != null && sira >= 0 && mesajAlaniGenisligi > 0) {
-                val mesafe = if (kayma < 0) sekmeMesafeIleri else sekmeMesafeGeri
-                if (mesafe > 0f) {
-                    val hedefX = basX + kayma / mesajAlaniGenisligi * mesafe
-                    sekmeDurumu.scrollToItem(sira, -hedefX.toInt())
+        // Tek toplayici: her parmak hareketinde yeni coroutine
+        // baslatmak yerine kayma akisi dinlenir; 1 pikselden kucuk
+        // degisimler sekme cubugunu yeniden yerlesime zorlamaz.
+        LaunchedEffect(aktifPencere) {
+            var sonHedefX = Int.MIN_VALUE
+            snapshotFlow { kayma }.collect { guncelKayma ->
+                val basX = sekmeBasX
+                val sira = pencereler.indexOf(aktifPencere)
+                if (guncelKayma != 0f && basX != null && sira >= 0 &&
+                    toplamGenisligi > 0) {
+                    val mesafe = if (guncelKayma < 0) sekmeMesafeIleri
+                        else sekmeMesafeGeri
+                    if (mesafe > 0f) {
+                        val hedefX = (basX + guncelKayma /
+                            toplamGenisligi * mesafe).toInt()
+                        if (kotlin.math.abs(hedefX - sonHedefX) >= 1) {
+                            sonHedefX = hedefX
+                            sekmeDurumu.scrollToItem(sira, -hedefX)
+                        }
+                    }
                 }
             }
         }
@@ -3011,15 +3036,107 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma2.toInt(), 0) })
             }
         }
+        // Kaydirma yonu ve komsu pencere: komsu onizlemesi kullanici
+        // listesi dahil tum ekran genisliginde cizilir, boylece
+        // kullanici listesi de ekranla beraber kayar.
+        val kaymaYonu by remember {
+            derivedStateOf {
+                when {
+                    kayma < -1f -> -1
+                    kayma > 1f -> 1
+                    else -> 0
+                }
+            }
+        }
+        val siraSimdi = pencereler.indexOf(aktifPencere)
+        val komsu = when {
+            kaymaYonu < 0 && siraSimdi >= 0 && siraSimdi < pencereler.lastIndex ->
+                pencereler[siraSimdi + 1]
+            kaymaYonu > 0 && siraSimdi > 0 -> pencereler[siraSimdi - 1]
+            else -> null
+        }
         // Mesajlar + kullanıcılar
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+            .onSizeChanged { toplamGenisligi = it.width }
+            .background(sohbetZemin)) {
+            if (komsu != null && toplamGenisligi > 0) {
+                // Onizleme satirlari bir kez islenir; parmak
+                // hareket ettikce 40 satir yeniden ayristirilmaz.
+                val komsuSatirlari = pencereMesajlari[komsu].orEmpty()
+                val komsuMetinleri = remember(komsu, komsuSatirlari,
+                    saatGoster, gecerliNick, sohbetKoyu) {
+                    val gm = gmNickleri(komsu)
+                    val dj = djNickleri(komsu)
+                    val tac = tacNickleri(komsu)
+                    val kalkan = kalkanNickleri(komsu)
+                    komsuSatirlari.takeLast(40).map { satir ->
+                        mesajMetni(satir, saatGoster, gecerliNick,
+                            gm, sohbetKoyu, dj, tac, kalkan)
+                    }
+                }
+                val komsuKullanicilar = if (komsu.startsWith("#") ||
+                    komsu.startsWith("&"))
+                    kanalKullanicilari[komsu].orEmpty() else emptyList()
+                Row(modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        translationX = kayma +
+                            if (kaymaYonu < 0) toplamGenisligi.toFloat()
+                            else -toplamGenisligi.toFloat()
+                    }
+                    .background(sohbetZemin)) {
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()
+                        .padding(horizontal = 8.dp)) {
+                        Text(komsu, fontWeight = FontWeight.Bold,
+                            fontSize = (yaziBoyutu + 3).sp,
+                            color = if (sohbetKoyu) Color.White else Color.Black,
+                            modifier = Modifier.align(Alignment.TopStart)
+                                .padding(vertical = 4.dp))
+                        Column(modifier = Modifier.align(Alignment.BottomStart)
+                            .padding(bottom = 4.dp)) {
+                            komsuMetinleri.forEach { satirMetni ->
+                                Text(satirMetni, fontSize = yaziBoyutu.sp,
+                                    color = if (sohbetKoyu) Color(0xFFE0E0E0)
+                                        else Color.Black,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(vertical = 2.dp))
+                            }
+                        }
+                    }
+                    if (kullaniciPaneliGorunur &&
+                        komsuKullanicilar.isNotEmpty()) {
+                        Box(modifier = Modifier.width(22.dp).fillMaxHeight()
+                            .background(if (geceModu) Color(0xFF333333)
+                                else Color(0xFFDDDDDD)),
+                            contentAlignment = Alignment.Center) {
+                            Text("⋮", fontSize = 22.sp, color = Color.Gray)
+                        }
+                        Column(modifier = Modifier
+                            .width(kullaniciGenislik.dp).fillMaxHeight()
+                            .background(kullaniciZemin).padding(6.dp)) {
+                            komsuKullanicilar.take(50).forEach { uye ->
+                                Text(uye, fontSize = (yaziBoyutu + 3).sp,
+                                    color = if (kullaniciKoyu) Color.White
+                                        else Color.Black,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(vertical = 8.dp,
+                                            horizontal = 4.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        Row(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds()
-                .onSizeChanged { mesajAlaniGenisligi = it.width }
                 .pointerInput(pencereler, aktifPencere) {
                     var toplamKayma = 0f
                     var sonZaman = 0L
                     var sonKonum = 0f
                     var hiz = 0f
+                    // Her harekette liste taranmasin diye sira surukleme
+                    // basinda bir kez bulunur.
+                    var suruklemeSirasi = -1
+                    var ileriKomsuVar = false
+                    var geriKomsuVar = false
                     fun yerineDon() {
                         val baslangic = kayma
                         kaymaAnimasyonu?.cancel()
@@ -3032,6 +3149,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         onDragStart = { baslangic ->
                             kaymaAnimasyonu?.cancel()
                             toplamKayma = kayma
+                            suruklemeSirasi = pencereler.indexOf(aktifPencere)
+                            ileriKomsuVar = suruklemeSirasi >= 0 &&
+                                suruklemeSirasi < pencereler.lastIndex
+                            geriKomsuVar = suruklemeSirasi > 0
                             sonZaman = 0L; hiz = 0f; sonKonum = baslangic.x
                             // Sekme cubugu senkronu icin aktif sekmenin
                             // konumunu ve komsulara mesafesini yakala.
@@ -3052,14 +3173,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 val mevcutMesafe =
                                     if (kayma < 0) sekmeMesafeIleri else sekmeMesafeGeri
                                 sekmeBasX = aktifOge.offset.toFloat() -
-                                    if (mesajAlaniGenisligi > 0)
-                                        kayma / mesajAlaniGenisligi * mevcutMesafe else 0f
+                                    if (toplamGenisligi > 0)
+                                        kayma / toplamGenisligi * mevcutMesafe else 0f
                             } else {
                                 sekmeBasX = null
                             }
                         },
                         onDragEnd = {
-                            val genislik = mesajAlaniGenisligi.toFloat()
+                            val genislik = toplamGenisligi.toFloat()
                             val esik = if (genislik > 0) genislik * 0.3f else 100.dp.toPx()
                             val sira = pencereler.indexOf(aktifPencere)
                             val hedef = when {
@@ -3092,43 +3213,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             hiz = (degisim.position.x - sonKonum) * 1000f / (simdi - sonZaman)
                         }
                         sonZaman = simdi; sonKonum = degisim.position.x
-                        val sira = pencereler.indexOf(aktifPencere)
                         val komsuVar = if (toplamKayma < 0)
-                            sira >= 0 && sira < pencereler.lastIndex else sira > 0
+                            ileriKomsuVar else geriKomsuVar
                         // Ilk/son pencerede o yone kaydirma direncli olur.
                         kayma = if (komsuVar) toplamKayma
                             else (toplamKayma * 0.3f).coerceIn(-120.dp.toPx(), 120.dp.toPx())
                         degisim.consume()
                     }
                 }) {
-                // Kenardan gorunen komsu pencere (icerigiyle birlikte).
-                val siraSimdi = pencereler.indexOf(aktifPencere)
-                val komsu = when {
-                    kayma < -1f && siraSimdi >= 0 && siraSimdi < pencereler.lastIndex ->
-                        pencereler[siraSimdi + 1]
-                    kayma > 1f && siraSimdi > 0 -> pencereler[siraSimdi - 1]
-                    else -> null
-                }
-                if (komsu != null && mesajAlaniGenisligi > 0) {
-                    Box(modifier = Modifier.fillMaxSize()
-                        .offset { IntOffset((kayma + if (kayma < 0) mesajAlaniGenisligi else -mesajAlaniGenisligi).toInt(), 0) }
-                        .background(sohbetZemin)
-                        .padding(horizontal = 8.dp)) {
-                        Text(komsu, fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 3).sp,
-                            color = if (sohbetKoyu) Color.White else Color.Black,
-                            modifier = Modifier.align(Alignment.TopStart).padding(vertical = 4.dp))
-                        Column(modifier = Modifier.align(Alignment.BottomStart)
-                            .padding(bottom = 4.dp)) {
-                            pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), sohbetKoyu, djNickleri(komsu), tacNickleri(komsu), kalkanNickleri(komsu)), fontSize = yaziBoyutu.sp,
-                                    color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
-                            }
-                        }
-                    }
-                }
             Box(modifier = Modifier.fillMaxSize()
-                .offset { IntOffset(kayma.toInt(), 0) }
+                .graphicsLayer { translationX = kayma }
                 .background(sohbetZemin)) {
             // Silik celenkli Seth filigrani SADECE Seth ozel penceresinde;
             // kanallarda ve diger ozel pencerelerde asla gorunmez.
@@ -3230,6 +3324,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
             }
             if (kullaniciPaneliGorunur && aktifKullanicilar.isNotEmpty()) {
+              Row(modifier = Modifier.fillMaxHeight()
+                  .graphicsLayer { translationX = kayma }) {
                 Box(modifier = Modifier.width(22.dp).fillMaxHeight()
                     .background(if (geceModu) Color(0xFF333333) else Color(0xFFDDDDDD))
                     .pointerInput(Unit) {
@@ -3308,7 +3404,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 .padding(vertical = 8.dp, horizontal = 4.dp))
                     }
                 }
+              }
             }
+        }
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 0.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
