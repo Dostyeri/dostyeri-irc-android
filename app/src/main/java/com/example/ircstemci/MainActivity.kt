@@ -110,6 +110,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ircstemci.irc.DostYeriVarsayilan
+import com.example.ircstemci.irc.GulenYuzler
 import com.example.ircstemci.irc.IrcClient
 
 private val Mavi = Color(0xFF1479A8)
@@ -264,7 +265,11 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
             else -> {
                 var j = i
                 while (j < ham.length && ham[j] !in "\u0003\u0004\u0002\u001D\u001F\u000F\u0016\u0011\u001E") j++
-                withStyle(stil()) { append(ham.substring(i, j)) }
+                // :d :( ;) gibi isaretler sadece ekranda emoji olur;
+                // saklanan satir/log isaret haliyle kalir.
+                withStyle(stil()) {
+                    append(GulenYuzler.emojiyeCevir(ham.substring(i, j)))
+                }
                 i = j
             }
         }
