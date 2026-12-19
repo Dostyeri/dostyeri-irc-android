@@ -34,6 +34,142 @@ object DostYeriVarsayilan {
     const val VARSAYILAN_KANAL = "#Sohbet"
 }
 
+// Gulen yuzler sunucuya emoji olarak degil, :d :( ;) gibi metin
+// isaretleriyle gider; baska istemciler isareti, DostyeriRC ise
+// ekranda emojiyi gorur. Emoji panelindeki ifadelerin tamami da
+// bir isarete cevrilir. Gelen isaretler saklanan satirda aynen
+// kalir, yalnizca goruntuleme katmaninda emojiye donusur.
+object GulenYuzler {
+    private val isaretEmojileri = listOf(
+        ":'(" to "😢", ":-)" to "🙂", ":-(" to "🙁", ";-)" to "😉",
+        "</3" to "💔", "<3" to "❤️", "@};-" to "🌹", ">:(" to "😡",
+        ":coffee:" to "☕", ":clap:" to "👏", ":pray:" to "🙏",
+        ":kiss:" to "💋",
+        ":party:" to "🎉", ":fire:" to "🔥", ":sleep:" to "😴",
+        ":think:" to "🤔", ":music:" to "🎵", ":clover:" to "🍀",
+        ":star:" to "⭐", ":moon:" to "🌙", ":ball:" to "⚽",
+        ":sun:" to "☀️", ":100:" to "💯", ":tr:" to "🇹🇷",
+        "*_*" to "😍", "(y)" to "👍", "(n)" to "👎", "=*" to "😘",
+        ":)" to "🙂", ":(" to "🙁", ";)" to "😉", ";p" to "😜",
+        ":d" to "😀", ":D" to "😄", ":p" to "😛", ":P" to "😛",
+        ":o" to "😮", ":O" to "😮", ":*" to "😘", ":/" to "😕",
+        ":|" to "😐", ":s" to "😖", ":S" to "😖", ":3" to "🥰",
+        "8)" to "😎", "B)" to "😎", "xd" to "😆", "XD" to "😆"
+    )
+    private val isaretHaritasi = isaretEmojileri.toMap()
+    private val isaretDeseni = Regex(
+        isaretEmojileri.joinToString("|") { Regex.escape(it.first) })
+
+    private val emojiIsaretleri = buildList {
+        // Ten rengi ekli haller de ayni isarete gitsin.
+        listOf("👍" to "(y)", "👎" to "(n)",
+            "👏" to ":clap:", "🙏" to ":pray:").forEach { (emoji, isaret) ->
+            add(emoji to isaret)
+            listOf("🏻", "🏼", "🏽", "🏾", "🏿").forEach { ton ->
+                add(emoji + ton to isaret)
+            }
+        }
+        addAll(listOf(
+            "🇹🇷" to ":tr:", "❤️" to "<3", "❤" to "<3",
+            "☀️" to ":sun:", "☀" to ":sun:",
+            "☹️" to ":(", "☹" to ":(",
+            "😀" to ":d", "😁" to ":D", "😄" to ":D", "😃" to ":D",
+            "😂" to "XD", "🤣" to "XD", "😆" to "XD",
+            "😊" to ":)", "🙂" to ":)", "😍" to "*_*",
+            "😎" to "B)", "😢" to ":'(", "😭" to ":'(",
+            "😡" to ">:(", "😠" to ">:(", "💔" to "</3",
+            "🔥" to ":fire:", "🎉" to ":party:", "🥳" to ":party:",
+            "🌹" to "@};-", "☕" to ":coffee:",
+            "⭐" to ":star:", "🌟" to ":star:",
+            "😴" to ":sleep:", "🤔" to ":think:",
+            "😜" to ";p", "🤪" to ";p", "🥰" to ":3",
+            "💯" to ":100:", "🎵" to ":music:", "🎶" to ":music:",
+            "⚽" to ":ball:", "🌙" to ":moon:", "🍀" to ":clover:",
+            "😉" to ";)", "😛" to ":p", "😋" to ":p",
+            "😮" to ":o", "😲" to ":o", "😯" to ":o",
+            "😘" to "=*", "😗" to ":*", "💋" to ":kiss:",
+            "😕" to ":/", "🙄" to ":/",
+            "😐" to ":|", "😑" to ":|",
+            "😖" to ":s", "😣" to ":s",
+            "🙁" to ":(", "😞" to ":(", "😔" to ":(",
+            "🧡" to "<3", "💛" to "<3", "💚" to "<3", "💙" to "<3",
+            "💜" to "<3", "🖤" to "<3", "🤍" to "<3", "🤎" to "<3"
+        ))
+    }
+    private val emojiHaritasi = emojiIsaretleri.toMap()
+    private val emojiDeseni = Regex(
+        emojiIsaretleri.joinToString("|") { Regex.escape(it.first) })
+
+    // Isaret kelimenin, URL'nin veya saatin parcasiysa cevrilmez:
+    // "https://site/:d", "soru?x=:)", "18:47" ve "3:3" korunur.
+    // "selam :d", "selam:)" ve "guzel :)." cevrilir.
+    private fun isaretGecerliMi(metin: String, bas: Int, son: Int,
+                                isaret: String): Boolean {
+        val onceki = if (bas > 0) metin[bas - 1] else null
+        val sonraki = if (son + 1 < metin.length) metin[son + 1] else null
+        if (sonraki != null && (sonraki.isLetterOrDigit() ||
+                sonraki in "_/\\@")) return false
+        if (sonraki == ':' && son + 2 < metin.length &&
+            metin[son + 2].isDigit()) return false
+        if (sonraki == '.' && son + 2 < metin.length &&
+            metin[son + 2].isLetterOrDigit()) return false
+        if (onceki != null && onceki in "/\\?&=#%+@") return false
+        val tokenBas = (bas - 1 downTo 0)
+            .firstOrNull { metin[it].isWhitespace() }?.plus(1) ?: 0
+        val tokenOneki = metin.substring(tokenBas, bas)
+        if ('/' in tokenOneki || '\\' in tokenOneki ||
+            '@' in tokenOneki) return false
+        // "www.site.com:)" gibi alan adi/saat parcasi da korunur;
+        // ":):)" gibi pes pese isaretler bundan etkilenmez.
+        if (tokenOneki.any { it.isLetterOrDigit() } &&
+            ('.' in tokenOneki || ':' in tokenOneki)) return false
+        val kisaKod = isaret.length > 2 &&
+            isaret.first() == ':' && isaret.last() == ':'
+        if (kisaKod || isaret in setOf("xd", "XD", "8)", "B)",
+                "*_*", "@};-", "(y)", "(n)")) {
+            if (onceki != null &&
+                (onceki.isLetterOrDigit() || onceki == '_')) return false
+        } else if (onceki?.isDigit() == true) {
+            return false
+        }
+        return true
+    }
+
+    fun emojiyeCevir(metin: String): String {
+        if (metin.none { it in ":;<xXB8@*(" }) return metin
+        return isaretDeseni.replace(metin) { eslesme ->
+            val isaret = eslesme.value
+            if (isaretGecerliMi(metin, eslesme.range.first,
+                    eslesme.range.last, isaret)) {
+                isaretHaritasi[isaret] ?: isaret
+            } else isaret
+        }
+    }
+
+    fun isareteCevir(metin: String): String {
+        if (metin.none { it.isHighSurrogate() || it.code >= 0x2600 }) {
+            return metin
+        }
+        return emojiDeseni.replace(metin) { eslesme ->
+            val isaret = emojiHaritasi[eslesme.value] ?: eslesme.value
+            val onceki = if (eslesme.range.first > 0)
+                metin[eslesme.range.first - 1] else null
+            val sonraki = if (eslesme.range.last + 1 < metin.length)
+                metin[eslesme.range.last + 1] else null
+            // Isaret kelimeye/yanindaki emojiye yapisik giderse
+            // karsi DostyeriRC'de de ayirt edilebilsin diye araya
+            // bosluk konur: "selam😊" -> "selam :)", "😊😊" -> ":) :)".
+            val onceBosluk = onceki != null &&
+                (onceki.isLetterOrDigit() || onceki == '_')
+            val sonraBosluk = sonraki != null &&
+                (sonraki.isLetterOrDigit() || sonraki == '_' ||
+                    sonraki.isHighSurrogate() || sonraki in "☕⭐☀❤☹")
+            (if (onceBosluk) " " else "") + isaret +
+                (if (sonraBosluk) " " else "")
+        }
+    }
+}
+
 object IrcClientTutucu { var ornek: IrcClient? = null }
 
 // Kanal listesi (LIST) satiri: kanal adi, kullanici sayisi, konu
@@ -2162,9 +2298,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             return
         }
 
+        // Emoji sunucuya isaret olarak gider (:d gibi); yerel
+        // yankida da isaret saklanir, ekran emojiye cevirir.
+        val gidenMetin = GulenYuzler.isareteCevir(metin)
         scope.launch(Dispatchers.IO) {
-            hamGonder("PRIVMSG $pencere :$metin")
-            mesajEkle(pencere, "($aktifNick) $metin")
+            hamGonder("PRIVMSG $pencere :$gidenMetin")
+            mesajEkle(pencere, "($aktifNick) $gidenMetin")
         }
     }
 
@@ -2176,16 +2315,18 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         scope.launch(Dispatchers.IO) {
             when (komut) {
                 "me" -> if (arg.isNotBlank() && aktifPencere != "Sunucu") {
-                    hamGonder("PRIVMSG $aktifPencere :\u0001ACTION $arg\u0001")
-                    mesajEkle(aktifPencere, "* $aktifNick $arg")
+                    val eylem = GulenYuzler.isareteCevir(arg)
+                    hamGonder("PRIVMSG $aktifPencere :\u0001ACTION $eylem\u0001")
+                    mesajEkle(aktifPencere, "* $aktifNick $eylem")
                 }
                 // /ame: eylem butun kanallara gider.
                 "ame" -> if (arg.isNotBlank()) {
+                    val eylem = GulenYuzler.isareteCevir(arg)
                     _pencereler.value
                         .filter { it.startsWith("#") || it.startsWith("&") }
                         .forEach { kanal ->
-                            hamGonder("PRIVMSG $kanal :\u0001ACTION $arg\u0001")
-                            mesajEkle(kanal, "* $aktifNick $arg")
+                            hamGonder("PRIVMSG $kanal :\u0001ACTION $eylem\u0001")
+                            mesajEkle(kanal, "* $aktifNick $eylem")
                         }
                 }
                 // /away [mesaj]: away koyar; away iken argumansiz /away
@@ -2289,8 +2430,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         // mesaj kanala gider ve kanal penceresine duser.
                         pencereEkle(hedef)
                         if (mesaj.isNotBlank()) {
-                            hamGonder("PRIVMSG $hedef :$mesaj")
-                            mesajEkle(hedef, "($aktifNick) $mesaj")
+                            val gidenMesaj = GulenYuzler.isareteCevir(mesaj)
+                            hamGonder("PRIVMSG $hedef :$gidenMesaj")
+                            mesajEkle(hedef, "($aktifNick) $gidenMesaj")
                         }
                     }
                 }
