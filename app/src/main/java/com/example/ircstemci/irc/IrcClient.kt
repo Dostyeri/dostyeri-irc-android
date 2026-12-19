@@ -122,12 +122,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // mesajlarini kayda tazeler (normal kayit 5 sn'de bir oldugu
     // icin liste/icerik guncel olsun). Bos pencere eski logu silmez,
     // log anahtari kapali pencereye yazilmaz.
-    // Log anahtari kapaliyken gelen (ve kapatma aninda bellekte
-    // olan) satirlar: anahtar tekrar acilinca eski log geri
-    // yazilmasin, kapaliyken gelenler de loga girmesin diye
-    // pencere basina satir -> adet olarak tutulur. Ayni satir
-    // acikken tekrar gelirse adet kadar eski kopya atlanir,
-    // yeni kopya loga girer.
+    // Log anahtari kapaliyken gelen satirlar: anahtar tekrar
+    // acilinca kapaliyken gelenler loga girmesin diye pencere
+    // basina satir -> adet olarak tutulur. Ayni satir acikken
+    // tekrar gelirse adet kadar eski kopya atlanir, yeni kopya
+    // loga girer. Anahtari kapatmak eski kayitlari silmez.
     private val logDisiSatirlar =
         mutableMapOf<String, MutableMap<String, Int>>()
 
@@ -156,23 +155,40 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
-    fun loglariTazele() {
+    // Kayitli log ile bellekteki loga yazilacak satirlari
+    // birlestirip kaydeder. Anahtar bir sure kapali kalip tekrar
+    // acilinca eski kayit, bellekteki satirlarin ustune yazilmasiyla
+    // kaybolmaz; ortak kuyruk/bas kisim bir kez yazilir.
+    private fun logKaydet(pencere: String, mesajlar: List<String>) {
         val kayit = kayitlar ?: return
-        val editor = kayit.edit()
-        var degisti = false
+        val yazilacak = logaYazilacaklar(pencere, mesajlar)
+            .map { hassasBilgileriMaskele(it) }
+        val eski = kayit.getString(pencere, null)
+            ?.takeIf { it.isNotBlank() }?.lines().orEmpty()
+        val ortak = (minOf(eski.size, yazilacak.size) downTo 0)
+            .firstOrNull { k ->
+                eski.takeLast(k) == yazilacak.take(k)
+            } ?: 0
+        val birlesik = (eski + yazilacak.drop(ortak)).takeLast(200)
+        if (birlesik.isNotEmpty()) {
+            kayit.edit().putString(pencere,
+                birlesik.joinToString("\n")).apply()
+        }
+    }
+
+    fun loglariTazele() {
+        if (kayitlar == null) return
         for ((pencere, mesajlar) in _pencereMesajlari.value) {
             if (mesajlar.isNotEmpty() && logAcikMi(pencere)) {
-                editor.putString(pencere,
-                    logaYazilacaklar(pencere, mesajlar).takeLast(200)
-                        .joinToString("\n") { hassasBilgileriMaskele(it) })
-                degisti = true
+                logKaydet(pencere, mesajlar)
             }
         }
-        if (degisti) editor.apply()
     }
 
     // Kayitli butun loglar: Sunucu, kanallar, ozeller sirasiyla,
-    // her grup kendi icinde alfabetik.
+    // her grup kendi icinde alfabetik. Log anahtarinin acik/kapali
+    // olmasina bakilmaz; anahtar kapaliyken de eski kayitlar
+    // Loglar ekraninda gorunur.
     fun loglariListele(): List<LogBilgisi> {
         val kayit = kayitlar ?: return emptyList()
         return kayit.all.entries
@@ -197,44 +213,26 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         return maskeli
     }
 
-    // Logu siler. Pencere aciksa bellekteki mesajlari da temizlenir;
-    // yoksa bir sonraki mesajda eski log kayda geri yazilirdi.
-    // Log anahtari kapatilinca o turun eski loglari silinir
-    // (kanal / ozel / sunucu). Bellekteki mesajlar silinmez;
-    // anahtar kapaliyken kayda yazilmazlar.
-    fun logTurunuSil(tur: String) {
-        // Kapatma aninda bellekte olan satirlar da log disi:
-        // anahtar tekrar acilinca silinen eski log geri yazilmasin.
-        for ((pencere, mesajlar) in _pencereMesajlari.value) {
-            val buTur = when {
-                pencere == "Sunucu" -> "sunucu"
-                pencere.startsWith("#") || pencere.startsWith("&") -> "kanal"
-                else -> "ozel"
-            }
-            if (buTur == tur) mesajlar.forEach { logDisiIsaretle(pencere, it) }
-        }
-        val kayit = kayitlar ?: return
-        val editor = kayit.edit()
-        for (ad in kayit.all.keys) {
-            val buTur = when {
-                ad == "Sunucu" -> "sunucu"
-                ad.startsWith("#") || ad.startsWith("&") -> "kanal"
-                else -> "ozel"
-            }
-            if (buTur == tur) {
-                editor.remove(ad)
-                sonKayitZamani.remove(ad)
-            }
-        }
-        editor.apply()
-    }
-
+    // Logu siler; silme sadece Loglar ekranindan, onayli Sil ile
+    // olur. Log anahtarini kapatmak eski loglari silmez, sadece
+    // yeni kaydi durdurur. Pencere aciksa bellekteki mesajlari da
+    // temizlenir; yoksa bir sonraki mesajda eski log kayda geri
+    // yazilirdi.
+    // Log anahtari acik da olsa kapali da olsa silme calisir;
+    // anahtar durumuna bakilmaz.
     fun logSil(pencere: String) {
         kayitlar?.edit()?.remove(pencere)?.apply()
         sonKayitZamani.remove(pencere)
         logDisiSatirlar.remove(pencere)
-        if (_pencereMesajlari.value.containsKey(pencere)) {
-            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to emptyList())
+        // Pencere aciksa (buyuk/kucuk harf farki olsa da) bellekteki
+        // mesajlari temizlenir ki silinen log geri yazilmasin.
+        val acikPencere = _pencereMesajlari.value.keys
+            .firstOrNull { it.equals(pencere, ignoreCase = true) }
+        if (acikPencere != null) {
+            logDisiSatirlar.remove(acikPencere)
+            sonKayitZamani.remove(acikPencere)
+            _pencereMesajlari.value =
+                _pencereMesajlari.value + (acikPencere to emptyList())
         }
     }
 
@@ -323,6 +321,16 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
+
+    // Ozel pencere yeniden adlandirmalari: kucuk harfli eski ad ->
+    // yeni ad. Arayuzdeki aktif pencere eski adda kalirsa bu
+    // zinciri takip edip yeni ada gecer (aktif pencere kapanmis
+    // sayilip komsuya atlamaz). Pencere listesi guncellenmeden
+    // once yazilir ki arayuz etkisi zinciri hazir bulsun.
+    @Volatile private var pencereAdiDegisimleri: Map<String, String> =
+        emptyMap()
+    fun pencereAdiDegisimHaritasi(): Map<String, String> =
+        pencereAdiDegisimleri
 
     private val _okunmamis = MutableStateFlow<Set<String>>(emptySet())
     val okunmamis: StateFlow<Set<String>> = _okunmamis.asStateFlow()
@@ -678,6 +686,84 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // mesaj yazinca da kendiliginden kalkmaz.
     @Volatile private var elleAway = false
 
+    // Kayit sonrasi islem (otomatik kanallara katilim, ardindan
+    // NickServ/OPER/perform) her baglantida yalnizca bir kez
+    // calisir: normalde 001 (welcome) gelince, 001 gelmezse
+    // zaman asiminda. Islem nesil + sokete baglidir; eski
+    // baglantinin 001'i veya zaman asimi yeni baglantinin
+    // sifrelerini/komutlarini tetikleyemez.
+    private val kayitKilidi = Any()
+    private var bekleyenKayitNesli: Int? = null
+    private var bekleyenKayitSoketi: Socket? = null
+    private var bekleyenKayitIslemi: (suspend () -> Unit)? = null
+    private var kayitZamanAsimiJob: Job? = null
+
+    private fun bekleyenKaydiIptalEt(nesil: Int? = null) {
+        val zamanAsimi = synchronized(kayitKilidi) {
+            if (nesil != null && bekleyenKayitNesli != nesil) {
+                null
+            } else {
+                bekleyenKayitNesli = null
+                bekleyenKayitSoketi = null
+                bekleyenKayitIslemi = null
+                val job = kayitZamanAsimiJob
+                kayitZamanAsimiJob = null
+                job
+            }
+        }
+        zamanAsimi?.cancel()
+    }
+
+    private fun kayitSonrasiIslemiBaslat(nesil: Int, soket: Socket) {
+        val (islem, zamanAsimi) = synchronized(kayitKilidi) {
+            if (bekleyenKayitNesli != nesil ||
+                bekleyenKayitSoketi !== soket) {
+                null to null
+            } else {
+                val bekleyen = bekleyenKayitIslemi
+                bekleyenKayitNesli = null
+                bekleyenKayitSoketi = null
+                bekleyenKayitIslemi = null
+                val job = kayitZamanAsimiJob
+                kayitZamanAsimiJob = null
+                bekleyen to job
+            }
+        }
+        zamanAsimi?.cancel()
+        if (islem != null) {
+            scope.launch(Dispatchers.IO) { islem() }
+        }
+    }
+
+    private fun kayitSonrasiIslemiPlanla(
+        nesil: Int,
+        soket: Socket,
+        islem: suspend () -> Unit
+    ) {
+        bekleyenKaydiIptalEt()
+        synchronized(kayitKilidi) {
+            bekleyenKayitNesli = nesil
+            bekleyenKayitSoketi = soket
+            bekleyenKayitIslemi = islem
+        }
+        val zamanAsimi = scope.launch(Dispatchers.IO) {
+            // 001 gelmezse baglanti asili kalmasin: makul bir
+            // sure sonra ayni sirayla (once kanallar, sonra
+            // NickServ/OPER/perform) yine gonderilir.
+            kotlinx.coroutines.delay(30_000)
+            kayitSonrasiIslemiBaslat(nesil, soket)
+        }
+        synchronized(kayitKilidi) {
+            if (bekleyenKayitNesli == nesil &&
+                bekleyenKayitSoketi === soket &&
+                bekleyenKayitIslemi != null) {
+                kayitZamanAsimiJob = zamanAsimi
+            } else {
+                zamanAsimi.cancel()
+            }
+        }
+    }
+
     fun baglan(
         host: String = DostYeriVarsayilan.HOST,
         port: Int = DostYeriVarsayilan.PORT_TCP,
@@ -692,6 +778,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         otomatikYenidenBaglanma: Boolean = false
     ) {
         if (!otomatikYenidenBaglanma) yenidenBaglanmaDenemesi = 0
+        bekleyenKaydiIptalEt()
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
         sonSunucuSifresi = sunucuSifresi; sonNickServSifresi = nickServSifresi
@@ -714,11 +801,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         sonYazmaZamani = System.currentTimeMillis()
         val hedefHost = host.trim().ifBlank { DostYeriVarsayilan.HOST }
 
+        _pingMs.value = null
         _baglantiDurumu.value = "Bağlanıyor ($hedefHost:$port)..."
         _pencereMesajlari.value = mapOf("Sunucu" to emptyList())
         kullanicilariGuncelle(emptyMap())
         _vipNickler.value = emptySet()
         _pencereler.value = listOf("Sunucu")
+        pencereAdiDegisimleri = emptyMap()
         _okunmamis.value = emptySet()
         _vurgulu.value = emptySet()
         _girisler.value = emptySet()
@@ -760,12 +849,80 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 // 1254 disi karakter varsa satir UTF-8 gider.
                 val yeniWriter = BufferedOutputStream(yeniSocket.getOutputStream())
                 writer = yeniWriter
-                // Gecikmeli NickServ/oper/perform gonderimleri sadece
-                // KENDI baglantisina gitsin: hizli kopup baska sunucuya
-                // baglanilirsa eski sifreler yeni baglantiya gitmez.
+                // Kayit sonrasi gonderimler sadece KENDI baglantisina
+                // gitsin: hizli kopup baska sunucuya baglanilirsa eski
+                // sifreler/komutlar yeni baglantiya gitmez. Sifrelerin
+                // yalnizca kayitli ana sunucuya verilmesi kurali
+                // baglan() cagrisinda korunur; yabanci sunucuda bu
+                // degerler bos gelir.
                 val buBaglantiGecerli = {
-                    buNesil == baglantiNesli && socket === yeniSocket &&
-                        !yeniSocket.isClosed
+                    bagliKal && buNesil == baglantiNesli &&
+                        socket === yeniSocket && !yeniSocket.isClosed
+                }
+
+                // Sira: once kayit tamamlansin (001; gelmezse zaman
+                // asimi), sonra otomatik kanallara katilim baslasin,
+                // ardindan NickServ, OPER ve perform komutlari
+                // gonderilsin. JOIN'ler ayni baglantinin yazicisina
+                // dogrudan yazilir ki komutlar JOIN'lerin onune
+                // gecmesin.
+                val otomatikKanallar = ilkKanal.split(",")
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                val performKomutlari = ozelKomutlar.lines()
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                kayitSonrasiIslemiPlanla(buNesil, yeniSocket) {
+                    for (kanal in otomatikKanallar) {
+                        if (!buBaglantiGecerli()) {
+                            return@kayitSonrasiIslemiPlanla
+                        }
+                        kanalaKatil(
+                            kanal,
+                            hemenGonder = true,
+                            hedefWriter = yeniWriter,
+                            hedefSocket = yeniSocket
+                        )
+                    }
+                    if (nickServSifresi.isNotBlank() &&
+                        buBaglantiGecerli()) {
+                        hamGonder(
+                            "PRIVMSG NickServ :IDENTIFY $nickServSifresi",
+                            yeniWriter,
+                            yeniSocket
+                        )
+                    }
+                    if (operSifresi.isNotBlank() &&
+                        buBaglantiGecerli()) {
+                        hamGonder(
+                            "OPER $aktifNick $operSifresi",
+                            yeniWriter,
+                            yeniSocket
+                        )
+                        // Whois bildirimleri snomask W ile gelir; oper
+                        // olduktan sonra iste ki "size whois komutunu
+                        // uyguladı" satırı düşsün.
+                        scope.launch(Dispatchers.IO) {
+                            kotlinx.coroutines.delay(1_500)
+                            if (buBaglantiGecerli()) {
+                                hamGonder(
+                                    "MODE $aktifNick +s +W",
+                                    yeniWriter,
+                                    yeniSocket
+                                )
+                            }
+                        }
+                    }
+                    // Perform komutlari tek is parcaciginda sirayla
+                    // gider; her komuttan once baglanti kontrolu
+                    // yapilir.
+                    for (komut in performKomutlari) {
+                        if (!buBaglantiGecerli()) break
+                        hamGonder(
+                            komut.removePrefix("/"),
+                            yeniWriter,
+                            yeniSocket
+                        )
+                        kotlinx.coroutines.delay(300)
+                    }
                 }
 
                 pencereEkle("Sunucu")
@@ -773,45 +930,16 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 bagliMi = true
                 _baglantiDurumu.value = "Bağlandı ($aktifNick)"
 
-                if (sunucuSifresi.isNotBlank()) hamGonder("PASS $sunucuSifresi")
-                hamGonder("NICK $aktifNick")
-                hamGonder("USER DostyeriRC 0 * :DostYeriIRC") // ident sabit: DostyeriRC@ip
-
-                if (nickServSifresi.isNotBlank()) {
-                    scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(2_000)
-                        if (buBaglantiGecerli())
-                            hamGonder("PRIVMSG NickServ :IDENTIFY $nickServSifresi")
-                    }
+                if (sunucuSifresi.isNotBlank()) {
+                    hamGonder("PASS $sunucuSifresi", yeniWriter, yeniSocket)
                 }
-                if (operSifresi.isNotBlank()) {
-                    scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(3_000)
-                        if (!buBaglantiGecerli()) return@launch
-                        hamGonder("OPER $aktifNick $operSifresi")
-                        // Whois bildirimleri snomask W ile gelir; oper olduktan
-                        // sonra iste ki "size whois komutunu uyguladı" satırı düşsün.
-                        kotlinx.coroutines.delay(1_500)
-                        if (buBaglantiGecerli())
-                            hamGonder("MODE $aktifNick +s +W")
-                    }
-                }
-                // Perform komutlari tek is parcaciginda sirayla gider;
-                // her komuttan once nesil kontrolu yapilir.
-                val performKomutlari = ozelKomutlar.lines()
-                    .map { it.trim() }.filter { it.isNotBlank() }
-                if (performKomutlari.isNotEmpty()) {
-                    scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(2_500)
-                        for (komut in performKomutlari) {
-                            if (!buBaglantiGecerli()) break
-                            hamGonder(komut.removePrefix("/"))
-                            kotlinx.coroutines.delay(300)
-                        }
-                    }
-                }
-                ilkKanal.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    .forEach { kanalaKatil(it) }
+                hamGonder("NICK $aktifNick", yeniWriter, yeniSocket)
+                // ident sabit: DostyeriRC@ip
+                hamGonder(
+                    "USER DostyeriRC 0 * :DostYeriIRC",
+                    yeniWriter,
+                    yeniSocket
+                )
                 // Tek ping dongusu: yeni baglanti eskisini iptal eder;
                 // nesil/soket kontrolu de gec uyanan eski dongunun
                 // yeni baglantiya PING gondermesini engeller.
@@ -863,7 +991,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
                 while (yeniSocket.isConnected && !yeniSocket.isClosed) {
                     val satir = satirOku(reader) ?: break
-                    satiriIsle(satir)
+                    satiriIsle(satir, buNesil, yeniSocket)
                 }
             } catch (e: Exception) {
                 if (buNesil == baglantiNesli) {
@@ -883,8 +1011,15 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
             } finally {
                 if (buNesil != baglantiNesli) return@launch
+                bekleyenKaydiIptalEt(buNesil)
                 bagliMi = false
-                _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
+                // Eski ping degeri ekranda kalmasin; durum satiri
+                // kopmayi ve (bagli kalmak isteniyorsa) yeniden
+                // baglanma beklemesini dogru gostersin.
+                _pingMs.value = null
+                _baglantiDurumu.value = if (bagliKal)
+                    "Bağlantı koptu, yeniden bağlanılıyor..."
+                else "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
                 if (bagliKal) {
                     yenidenBaglanmaDenemesi++
@@ -917,7 +1052,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
-    fun kanalaKatil(kanalAdi: String) {
+    fun kanalaKatil(
+        kanalAdi: String,
+        hemenGonder: Boolean = false,
+        hedefWriter: BufferedOutputStream? = null,
+        hedefSocket: Socket? = null
+    ) {
         val temiz = kanalAdi.trim()
         if (temiz.isBlank()) return
         // "/join #kanal anahtar": anahtar sekme adina yazilmaz,
@@ -928,9 +1068,17 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         val kanal = if (hamKanal.startsWith("#") || hamKanal.startsWith("&"))
             hamKanal else "#$hamKanal"
         pencereEkle(kanal)
-        scope.launch(Dispatchers.IO) {
-            hamGonder(if (anahtar.isBlank()) "JOIN $kanal"
-                      else "JOIN $kanal $anahtar")
+        val komut = if (anahtar.isBlank()) "JOIN $kanal"
+            else "JOIN $kanal $anahtar"
+        if (hemenGonder) {
+            // Kayit sonrasi otomatik katilimda JOIN, ardindan
+            // gidecek NickServ/OPER/perform komutlarindan once
+            // ayni baglantinin yazicisina dogrudan yazilir.
+            hamGonder(komut, hedefWriter, hedefSocket)
+        } else {
+            scope.launch(Dispatchers.IO) {
+                hamGonder(komut)
+            }
         }
     }
 
@@ -942,6 +1090,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             if (pencere.startsWith("#") || pencere.startsWith("&")) hamGonder("PART $pencere")
         }
         _pencereler.value = _pencereler.value.filterNot { it.equals(pencere, true) }
+        // Kapanan pencereye ait eski yeniden adlandirma kaydi
+        // kalmasin; ayni nickle acilan yeni pencere kapaninca
+        // arayuz yanlislikla eski hedefe gitmesin.
+        pencereAdiDegisimleri = pencereAdiDegisimleri.filterNot {
+            it.key.equals(pencere, true) || it.value.equals(pencere, true)
+        }
         logDisiSatirlar.remove(pencere)
         pencereOkundu(pencere)
         _pencereMesajlari.value = _pencereMesajlari.value - pencere
@@ -953,6 +1107,99 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             .removePrefix("@").removePrefix("%").removePrefix("+")
         if (temizNick.isNotBlank()) {
             pencereEkle(temizNick)
+        }
+    }
+
+    // Karsi taraf nick degistirince ozel pencerenin adi da yeni
+    // nick olur: mesajlar, log ve okunmamis/vurgu/giris isaretleri
+    // yeni ada tasinir, sekme yerinde kalir (sira korunur), aktif
+    // pencereyse aktif kalir (arayuz zinciri takip eder, buradaki
+    // aktifPencereAdi da guncellenir). Yeni nickle acik baska bir
+    // ozel pencere varsa ikisi birlesir. Sunucu/Global pencereleri
+    // ve kanallar bu yoldan yeniden adlandirilmaz. Ekler
+    // ([SM]/🎧/🛡️) ada/yetkiye bagli oldugundan yeni nicke gore
+    // kendiliginden gorunur (ek sirasi ve kanal listeleri NICK
+    // isleyicisinde ayrica guncellenir).
+    private fun ozelPencereyiYenidenAdlandir(eskiNick: String,
+                                             yeniNick: String) {
+        if (yeniNick.startsWith("#") || yeniNick.startsWith("&") ||
+            yeniNick.equals("Sunucu", true) ||
+            yeniNick.equals("Global", true)) return
+        val eskiPencere = _pencereler.value
+            .firstOrNull { it.equals(eskiNick, true) } ?: return
+        if (eskiPencere.startsWith("#") || eskiPencere.startsWith("&") ||
+            eskiPencere.equals("Sunucu", true) ||
+            eskiPencere.equals("Global", true)) return
+        if (eskiPencere == yeniNick) return
+        val hedefPencere = _pencereler.value.firstOrNull {
+            it.equals(yeniNick, true) && !it.equals(eskiPencere, true)
+        }
+        // Zincir once yazilir: arayuz pencere listesi degisimini
+        // islerken eski aktif adin yeni karsiligini bulabilsin.
+        val zincir = pencereAdiDegisimleri.toMutableMap()
+        zincir[eskiPencere.lowercase()] = yeniNick
+        while (zincir.size > 20) zincir.remove(zincir.keys.first())
+        pencereAdiDegisimleri = zincir
+        // Mesajlar yeni ada tasinir (hedef pencere varsa birlesir).
+        val mesajlar = _pencereMesajlari.value.toMutableMap()
+        val eskiMesajlar = mesajlar.remove(eskiPencere).orEmpty()
+        val hedefMesajlar = if (hedefPencere != null)
+            mesajlar.remove(hedefPencere).orEmpty() else emptyList()
+        mesajlar[yeniNick] = (eskiMesajlar + hedefMesajlar).takeLast(400)
+        _pencereMesajlari.value = mesajlar
+        // Sekme yerinde yeniden adlandirilir; sira korunur,
+        // birlesen hedef sekmesi duser.
+        _pencereler.value = _pencereler.value.mapNotNull { pencere ->
+            when {
+                pencere.equals(eskiPencere, true) -> yeniNick
+                hedefPencere != null &&
+                    pencere.equals(hedefPencere, true) -> null
+                else -> pencere
+            }
+        }
+        // Okunmamis/vurgu/giris isaretleri yeni ada tasinir.
+        fun tasinmis(kume: Set<String>): Set<String> = kume.map {
+            if (it.equals(eskiPencere, true) ||
+                (hedefPencere != null && it.equals(hedefPencere, true)))
+                yeniNick else it
+        }.toSet()
+        _okunmamis.value = tasinmis(_okunmamis.value)
+        _vurgulu.value = tasinmis(_vurgulu.value)
+        _girisler.value = tasinmis(_girisler.value)
+        if (aktifPencereAdi.equals(eskiPencere, true) ||
+            (hedefPencere != null &&
+                aktifPencereAdi.equals(hedefPencere, true)))
+            aktifPencereAdi = yeniNick
+        // Kayitli log yeni ada tasinir (hedef logu varsa birlesir).
+        kayitlar?.let { kayit ->
+            val eskiLog = kayit.getString(eskiPencere, null)
+            val hedefLog = hedefPencere?.let { kayit.getString(it, null) }
+            if (eskiLog != null || hedefLog != null) {
+                val birlesik = listOfNotNull(eskiLog, hedefLog)
+                    .flatMap { it.lines() }.takeLast(200)
+                    .joinToString("\n")
+                val editor = kayit.edit().remove(eskiPencere)
+                if (hedefPencere != null) editor.remove(hedefPencere)
+                editor.putString(yeniNick, birlesik).apply()
+            }
+        }
+        // Log disi satir kayitlari ve son kayit zamani da tasinir
+        // ki log anahtari kurallari yeni adda aynen sursun.
+        val eskiDisi = logDisiSatirlar.remove(eskiPencere)
+        val hedefDisi = hedefPencere?.let { logDisiSatirlar.remove(it) }
+        if (eskiDisi != null || hedefDisi != null) {
+            val birlesik = mutableMapOf<String, Int>()
+            listOfNotNull(eskiDisi, hedefDisi).forEach { harita ->
+                harita.forEach { (satir, adet) ->
+                    birlesik[satir] = (birlesik[satir] ?: 0) + adet
+                }
+            }
+            logDisiSatirlar[yeniNick] = birlesik
+        }
+        val eskiZaman = sonKayitZamani.remove(eskiPencere)
+        val hedefZaman = hedefPencere?.let { sonKayitZamani.remove(it) }
+        listOfNotNull(eskiZaman, hedefZaman).maxOrNull()?.let {
+            sonKayitZamani[yeniNick] = it
         }
     }
 
@@ -1119,7 +1366,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         )
     }
 
-    private fun satiriIsle(satir: String) {
+    private fun satiriIsle(satir: String, nesil: Int, soket: Socket) {
         // Komut, satirin komut konumundan okunur: [:onek] KOMUT ...
         // Mesaj/konu/MOTD iceriginde gecen MODE, PONG, 433 gibi
         // kelimeler komut sanilmaz.
@@ -1277,23 +1524,23 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
                 if (!ctcpMi && !aktifPencereMi(pencere) &&
                     _okunmamis.value.none { it.equals(pencere, ignoreCase = true) }) {
-                    _pencereler.value.filter { it != pencere }.forEach {
-                        mesajEkle(it, "** $gonderen'den yeni özel mesaj")
-                    }
+                    // Uyari satiri sadece Sunucu penceresine yazilir;
+                    // kanallara/ozel pencerelere (ve loglarina) gitmez.
+                    mesajEkle("Sunucu", "** $gonderen'den yeni özel mesaj")
                 }
             } else if (nickGeciyorMu(metin) &&
                 !gonderen.equals(aktifNick, ignoreCase = true)) {
                 // Mention floodu: dakikada 30'dan fazlasinda bildirim
-                // ve diger pencerelere uyari satiri uretilmez;
+                // ve Sunucu'ya uyari satiri uretilmez;
                 // mesajin kendisi kanalda gorunmeye devam eder.
                 val mentionFlood = !ctcpMi &&
                     floodMu(mentionZamanlari, gonderen, 30)
                 if (!ctcpMi && !mentionFlood)
                     bildirimYayinla(pencere, gonderen, mention = true)
                 if (!ctcpMi && !mentionFlood && !aktifPencereMi(pencere)) {
-                    _pencereler.value.filter { it != pencere }.forEach {
-                        mesajEkle(it, "** $gonderen, $pencere kanalında takma adınızı söyledi")
-                    }
+                    // Uyari satiri sadece Sunucu penceresine yazilir;
+                    // kanallara/ozel pencerelere (ve loglarina) gitmez.
+                    mesajEkle("Sunucu", "** $gonderen, $pencere kanalında takma adınızı söyledi")
                 }
             }
             pencereEkle(pencere)
@@ -1421,7 +1668,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val eskiNick = onEk.substringBefore("!")
             val yeniNick = komutArgumanlari.removePrefix(":").trim()
             if (yeniNick.isNotBlank()) {
-                if (eskiNick.equals(aktifNick, true)) aktifNick = yeniNick
+                val kendiNickimiz = eskiNick.equals(aktifNick, true)
+                if (kendiNickimiz) aktifNick = yeniNick
                 // Istenen nicki kullanan kisi nick degistirdiyse nick
                 // bosaldi: hemen geri almayi dene.
                 if (eskiNick.equals(istenenNick, true) &&
@@ -1430,6 +1678,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
                 }
                 ekNickDegisti(eskiNick, yeniNick)
+                // Karsi tarafin ozel penceresi yeni nicki alsin;
+                // kendi nick degisimimiz pencere adlarini etkilemez.
+                if (!kendiNickimiz)
+                    ozelPencereyiYenidenAdlandir(eskiNick, yeniNick)
                 if (eskiNick.lowercase() in _vipNickler.value) {
                     _vipNickler.value = _vipNickler.value -
                         eskiNick.lowercase() + yeniNick.lowercase()
@@ -1716,10 +1968,18 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         mesajEkle(parca[0], "** Konuyu ${parca[1].substringBefore("!")} ayarladı")
                 }
                 "001" -> {
-                    kayitTamam = true
-                    yenidenBaglanmaDenemesi = 0
-                    mesajEkle("Sunucu", "** ${kalan.substringAfter(" :", kalan)}")
-                    notifySorgula()
+                    // Yalnizca bu baglantinin 001'i kaydi tamamlar;
+                    // eski baglantidan gec gelen welcome yeni
+                    // baglantinin islemini erken tetikleyemez.
+                    if (bagliKal && nesil == baglantiNesli &&
+                        socket === soket) {
+                        kayitTamam = true
+                        yenidenBaglanmaDenemesi = 0
+                        mesajEkle("Sunucu",
+                            "** ${kalan.substringAfter(" :", kalan)}")
+                        kayitSonrasiIslemiBaslat(nesil, soket)
+                        notifySorgula()
+                    }
                 }
                 "002", "003", "004", "005", "251", "252", "253", "254", "255",
                 "265", "266", "375", "372", "376" ->
@@ -1845,9 +2105,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 }
                 // /quit: otomatik yeniden baglanma olmadan cik.
                 "quit", "cik", "çık" -> {
+                    bekleyenKaydiIptalEt()
                     bagliKal = false
                     hamGonder("QUIT :${arg.ifBlank { "DostyeriRC" }}")
-                    mesajEkle("Sunucu", "** Çıkış yapıldı. Tekrar bağlanmak için uygulamayı yeniden açın.")
+                    mesajEkle("Sunucu", "** Çıkış yapıldı.")
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(300)
                         baglantiyiKes()
@@ -2016,8 +2277,19 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     private val yazmaKilidi = Any()
     fun hamGonder(komut: String) {
+        hamGonder(komut, writer, socket)
+    }
+
+    // Kayit sonrasi sifre/komutlar hedef baglantinin yazicisina
+    // yazilir; bu arada baska sunucuya gecilmisse eski komut
+    // yeni baglantinin yazicisina dusemez.
+    private fun hamGonder(
+        komut: String,
+        hedefWriter: BufferedOutputStream?,
+        hedefSocket: Socket?
+    ) {
         try {
-            val w = writer ?: return
+            val w = hedefWriter ?: return
             // Satir windows-1254'e sigiyorsa oyle gonder: sunucudaki
             // eski istemciler (mIRC/AndroIRC Turkce ayari) UTF-8
             // Turkceyi "Ä°yi akÅŸamlar" gibi bozuk goruyor.
@@ -2037,11 +2309,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             }
         } catch (e: Exception) {
             mesajEkle("Sunucu", "*** Mesaj gönderilemedi, bağlantı kopmuş olabilir.")
-            try { socket?.close() } catch (_: Exception) { }
+            try { hedefSocket?.close() } catch (_: Exception) { }
         }
     }
 
     fun cikisYap() {
+        bekleyenKaydiIptalEt()
         bagliKal = false
         scope.launch(Dispatchers.IO) {
             hamGonder("QUIT :DostyeriRC")
@@ -2050,6 +2323,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     }
 
     fun baglantiyiKes(yenidenBaglan: Boolean = true) {
+        bekleyenKaydiIptalEt()
         if (!yenidenBaglan) { /* iç kullanım */ } else bagliKal = false
         // Nesli ilerlet: kapanan soketin okuma dongusu finally'de
         // durumu/yeniden baglanmayi tetiklemesin.
@@ -2066,6 +2340,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         writer = null
         socket = null
         bagliMi = false
+        _pingMs.value = null
         _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
     }
 
@@ -2089,8 +2364,23 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun pencereEkle(pencereHam: String) {
         val pencere = kanonik(pencereHam)
         scope.launch(Dispatchers.Main) {
-            val p2 = _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
+            var p2 = _pencereler.value.firstOrNull { it.equals(pencere, ignoreCase = true) } ?: pencere
+            // Bu istek kuyruktayken pencere yeniden adlandirildiysa
+            // eski adla ikinci pencere acilmasin; zincir takip edilir.
+            val ziyaretEdilen = mutableSetOf<String>()
+            while (!_pencereler.value.contains(p2)) {
+                val sonraki = pencereAdiDegisimleri[p2.lowercase()]
+                    ?: break
+                if (!ziyaretEdilen.add(p2.lowercase())) break
+                p2 = _pencereler.value
+                    .firstOrNull { it.equals(sonraki, ignoreCase = true) }
+                    ?: sonraki
+            }
             if (!_pencereler.value.contains(p2)) {
+                // Bu adla yeni pencere acildiysa eski yeniden
+                // adlandirma kaydi artik gecerli degil.
+                pencereAdiDegisimleri =
+                    pencereAdiDegisimleri - p2.lowercase()
                 _pencereler.value = (_pencereler.value + p2)
                     .sortedBy { pencereSirasi(it) }
             }
@@ -2122,9 +2412,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         val simdiKayit = System.currentTimeMillis()
         if (logAcikMi(pencere) && simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
             sonKayitZamani[pencere] = simdiKayit
-            kayitlar?.edit()?.putString(pencere,
-                logaYazilacaklar(pencere, yeni).takeLast(200)
-                    .joinToString("\n"))?.apply()
+            logKaydet(pencere, yeni)
         }
     }
 
