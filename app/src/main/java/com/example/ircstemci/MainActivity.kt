@@ -276,7 +276,9 @@ private val nickRenkleri = listOf(
 // gmNickler: aktif kanalda halfop (%) olanlarin kucuk harfli nickleri;
 // onlarin mesajlarinda nickten sonra sari [SM] etiketi cikar.
 // djNickler: #Radyo kanalinda op (@ ve ustu) olanlar; kulaklik 🎧
-// eki her yerde (tum kanal/ozel mesajlarinda) cikar.
+// eki mesajlarda sadece #Radyo kanalinda ve ozel mesajlarda cikar,
+// diger kanallarin (#Sohbet dahil) mesajlarinda cikmaz. Kullanici
+// listesinde ise her kanalda cikar.
 // tacNickler: bakilan kanalda ~ (kanal sahibi/kurucu) olanlar; 👑
 // sadece o kanalin mesajlarinda cikar, baska kanalda/ozelde cikmaz.
 // VIP/Gold ⭐ yildizi mesajlarda cikmaz; sadece kanal kullanici
@@ -1019,10 +1021,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
         .toSet()
     // Radyo op'lari: #Radyo kanalinda op (@ ve ustu) olanlarin kulaklik
-    // 🎧 eki HER YERDE gorunur (tum kanallarin kullanici listeleri ve
-    // mesajlari, ozel pencere sekmesi ve ozel mesajlar; [SM] ile ayni
-    // kapsam). #Radyo'ya girilmemisse liste bilinmez, ek cikmaz; op'luk
-    // giderse/kisi cikarsa ek kendiliginden kalkar.
+    // 🎧 eki tum kanallarin kullanici listelerinde, ozel pencere
+    // sekmesinde ve ozel mesajlarda gorunur; kanal mesajlarinda ise
+    // sadece #Radyo'da gorunur, #Sohbet dahil diger kanallarin
+    // mesajlarinda gorunmez (Ali, 2026-12-19). #Radyo'ya girilmemisse
+    // liste bilinmez, ek cikmaz; op'luk giderse/kisi cikarsa ek
+    // kendiliginden kalkar.
     fun radyoKanaliMi(pencere: String): Boolean =
         pencere.equals("#Radyo", ignoreCase = true) ||
             pencere.equals("&Radyo", ignoreCase = true)
@@ -1064,11 +1068,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         else if (pencere != "Sunucu" && pencere.lowercase() in tumHalfopNickler)
             setOf(pencere.lowercase())
         else emptySet()
-    // Baglamda gosterilebilir 🎧 adaylari: kanalda tum radyo op'lari,
-    // ozelde radyo op olan pencere sahibi.
+    // Mesajlarda gosterilebilir 🎧 adaylari: kanal mesajlarinda
+    // SADECE #Radyo'da tum radyo op'lari (#Sohbet dahil diger
+    // kanallarin mesajlarinda kulaklik cikmaz; Ali, 2026-12-19),
+    // ozel mesajlarda radyo op olan pencere sahibi. Kullanici
+    // listesinde 🎧 her kanalda ayrica gosterilir (asagida).
+    // 🎧 bastirilan kanalda kisinin [SM]'si varsa o gorunur,
+    // cunku gmNickleri secimi bu adaylara gore yapar.
     fun djAdaylari(pencere: String): Set<String> =
-        if (pencere.startsWith("#") || pencere.startsWith("&"))
+        if (radyoKanaliMi(pencere))
             radyoOpNickler
+        else if (pencere.startsWith("#") || pencere.startsWith("&"))
+            emptySet()
         else if (pencere != "Sunucu" && pencere.lowercase() in radyoOpNickler)
             setOf(pencere.lowercase())
         else emptySet()
