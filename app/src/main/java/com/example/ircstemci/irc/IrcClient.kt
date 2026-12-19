@@ -3,7 +3,10 @@ package com.example.ircstemci.irc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -33,27 +36,283 @@ object DostYeriVarsayilan {
 
 object IrcClientTutucu { var ornek: IrcClient? = null }
 
+// Kanal listesi (LIST) satiri: kanal adi, kullanici sayisi, konu
+// (renk kodlari temizlenmis).
+data class KanalBilgisi(val ad: String, val kullaniciSayisi: Int, val konu: String)
+
+// Bildirim olayi: ozel mesaj (mention=false, pencere=gonderen) veya
+// kanalda nick mention (mention=true, pencere=kanal). Mesaj metni
+// tasinmaz; bildirimde metin gorunmez. sayac her olayda artar ki
+// ayni kisiden gelen ikinci mesaj da bildirim uretsin.
+data class BildirimOlayi(val sayac: Int, val pencere: String,
+    val gonderen: String, val mention: Boolean, val notify: Boolean = false)
+
+// Kanal modu cevabi (324): mod harfleri ve parametre alan modlarin
+// (k sifre, l limit vb.) degerleri.
+data class KanalModBilgisi(val kanal: String, val modlar: String,
+    val parametreler: Map<Char, String>)
+
+// Ban listesi satiri (367): ban maskesi, koyan ve zaman (epoch sn).
+data class BanBilgisi(val maske: String, val koyan: String, val zaman: Long)
+
+// Kayitli log bilgisi: pencere adi ve satir sayisi (Loglar ekrani).
+data class LogBilgisi(val ad: String, val satirSayisi: Int)
+
 class IrcClient(private val scope: CoroutineScope, private val context: android.content.Context? = null) {
     private val yoksayilanlar = mutableSetOf<String>()
     private val kayitlar = context?.getSharedPreferences("sohbet_kaydi", android.content.Context.MODE_PRIVATE)
     private val ayarlar = context?.getSharedPreferences("ayarlar", android.content.Context.MODE_PRIVATE)
 
     private fun logAcikMi(pencere: String): Boolean = when {
-        pencere == "Sunucu" -> true
+        // Sunucu logu da ayara uyar (Görünüm > Log ayarları).
+        pencere == "Sunucu" ->
+            ayarlar?.getBoolean("sunucuLoglari", true) ?: true
         pencere.startsWith("#") || pencere.startsWith("&") ->
             ayarlar?.getBoolean("kanalLoglari", true) ?: true
         else -> ayarlar?.getBoolean("ozelLoglari", true) ?: true
+    }
+
+    // "Giris, ayrilma ve cikis mesajlarini goster" anahtari
+    // (IRC ayarlari, kalici). Kapaliyken join/part/quit satirlari
+    // pencerelere yazilmaz; kullanici listesi yine guncellenir.
+    private fun girisCikisGosterMi(): Boolean =
+        ayarlar?.getBoolean("girisCikisGoster", true) ?: true
+
+    // Sifreler pencereye ve loga acik yazilmasin. Elle yazilan
+    // "/msg NickServ IDENTIFY sifre" yankisi, sunucudan gelen
+    // "MODE #kanal +k sifre" satiri ve benzerleri merkezi olarak
+    // maskelenir; boylece yeni bir yankı yolu eklense de sifre
+    // goruntu/log/paylasim katmanina ulasmaz.
+    private fun hassasBilgileriMaskele(satir: String): String {
+        var sonuc = satir
+        // IDENTIFY/REGISTER sonrasi her sey sifre kabul edilir
+        // (bazi servislerde "IDENTIFY nick sifre" bicimi de var).
+        sonuc = Regex("(?i)\\b(IDENTIFY|REGISTER)\\s+.+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // PASS sifre / PASS :sifre / PASS : sifre bicimleri.
+        sonuc = Regex("(?i)\\b(PASS)\\s*:?\\s*\\S+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        sonuc = Regex("(?i)\\b(OPER\\s+\\S+)\\s+\\S+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // NickServ SET PASSWORD yeniSifre / SETPASS bicimleri.
+        sonuc = Regex("(?i)\\b(SET\\s+PASSWORD|SETPASS)\\s+.+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // GHOST/RECOVER nick sifre: nick kalir, sifre maskelenir.
+        sonuc = Regex("(?i)\\b(GHOST|RECOVER|RELEASE|DROP|REGAIN)\\s+(\\S+)\\s+.+")
+            .replace(sonuc) { "${it.groupValues[1]} ${it.groupValues[2]} ***" }
+        // Diger sifre tasiyan bicimler: PASSWD/PASSWORD/AUTH sonrasi.
+        sonuc = Regex("(?i)\\b(PASSWD|PASSWORD|AUTH)\\s+.+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // JOIN #kanal anahtar: anahtar logda gorunmesin.
+        sonuc = Regex("(?i)\\b(JOIN\\s+\\S+)\\s+\\S+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // MODE #kanal +k sifre / +lk limit sifre: k iceren mod
+        // grubundan sonraki parametrelerin tamami maskelenir.
+        sonuc = Regex("(?i)(\\bMODE\\s+\\S+\\s+[+-][A-Za-z]*k[A-Za-z]*)\\s+.+")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        // Sunucu yankisinin uygulama bicimi:
+        // "** nick, +k sifre modunu ayarladı"
+        // Birden cok parametre varsa da (örn. +lk 50 sifre) mod
+        // grubundan "modunu ayarladı" oncesine kadar her sey gider.
+        sonuc = Regex("(?i)([+-][A-Za-z]*k[A-Za-z]*)\\s+.+?(?=\\s+modunu ayarladı)")
+            .replace(sonuc) { "${it.groupValues[1]} ***" }
+        return sonuc
+    }
+
+    // Loglar ekrani acilirken acik pencerelerin bellekteki son
+    // mesajlarini kayda tazeler (normal kayit 5 sn'de bir oldugu
+    // icin liste/icerik guncel olsun). Bos pencere eski logu silmez,
+    // log anahtari kapali pencereye yazilmaz.
+    // Log anahtari kapaliyken gelen (ve kapatma aninda bellekte
+    // olan) satirlar: anahtar tekrar acilinca eski log geri
+    // yazilmasin, kapaliyken gelenler de loga girmesin diye
+    // pencere basina satir -> adet olarak tutulur. Ayni satir
+    // acikken tekrar gelirse adet kadar eski kopya atlanir,
+    // yeni kopya loga girer.
+    private val logDisiSatirlar =
+        mutableMapOf<String, MutableMap<String, Int>>()
+
+    private fun logDisiIsaretle(pencere: String, satir: String) {
+        val harita = logDisiSatirlar.getOrPut(pencere) { mutableMapOf() }
+        harita[satir] = (harita[satir] ?: 0) + 1
+    }
+
+    private fun logaYazilacaklar(pencere: String,
+                                 mesajlar: List<String>): List<String> {
+        val harita = logDisiSatirlar[pencere] ?: return mesajlar
+        // Bellekten dusen satirlarin kaydi da dussun (sinirsiz buyume yok).
+        val bellekte = mesajlar.toSet()
+        harita.keys.retainAll(bellekte)
+        if (harita.isEmpty()) {
+            logDisiSatirlar.remove(pencere)
+            return mesajlar
+        }
+        val kalan = harita.toMutableMap()
+        return mesajlar.filter { satir ->
+            val adet = kalan[satir] ?: 0
+            if (adet > 0) {
+                kalan[satir] = adet - 1
+                false
+            } else true
+        }
+    }
+
+    fun loglariTazele() {
+        val kayit = kayitlar ?: return
+        val editor = kayit.edit()
+        var degisti = false
+        for ((pencere, mesajlar) in _pencereMesajlari.value) {
+            if (mesajlar.isNotEmpty() && logAcikMi(pencere)) {
+                editor.putString(pencere,
+                    logaYazilacaklar(pencere, mesajlar).takeLast(200)
+                        .joinToString("\n") { hassasBilgileriMaskele(it) })
+                degisti = true
+            }
+        }
+        if (degisti) editor.apply()
+    }
+
+    // Kayitli butun loglar: Sunucu, kanallar, ozeller sirasiyla,
+    // her grup kendi icinde alfabetik.
+    fun loglariListele(): List<LogBilgisi> {
+        val kayit = kayitlar ?: return emptyList()
+        return kayit.all.entries
+            .mapNotNull { (ad, deger) ->
+                val metin = deger as? String ?: return@mapNotNull null
+                if (metin.isBlank()) null
+                else LogBilgisi(ad, metin.lines().size)
+            }
+            .sortedWith(compareBy<LogBilgisi> { pencereSirasi(it.ad) }
+                .thenBy { it.ad.lowercase() })
+    }
+
+    fun logOku(pencere: String): List<String> {
+        val ham = kayitlar?.getString(pencere, null) ?: return emptyList()
+        val maskeli = ham.lines().map { hassasBilgileriMaskele(it) }
+        // Eski logda acik sifre kalmissa okunurken kayit da
+        // maskeli haliyle degistirilir; paylasim da bunu kullanir.
+        val maskeliMetin = maskeli.joinToString("\n")
+        if (maskeliMetin != ham) {
+            kayitlar?.edit()?.putString(pencere, maskeliMetin)?.apply()
+        }
+        return maskeli
+    }
+
+    // Logu siler. Pencere aciksa bellekteki mesajlari da temizlenir;
+    // yoksa bir sonraki mesajda eski log kayda geri yazilirdi.
+    // Log anahtari kapatilinca o turun eski loglari silinir
+    // (kanal / ozel / sunucu). Bellekteki mesajlar silinmez;
+    // anahtar kapaliyken kayda yazilmazlar.
+    fun logTurunuSil(tur: String) {
+        // Kapatma aninda bellekte olan satirlar da log disi:
+        // anahtar tekrar acilinca silinen eski log geri yazilmasin.
+        for ((pencere, mesajlar) in _pencereMesajlari.value) {
+            val buTur = when {
+                pencere == "Sunucu" -> "sunucu"
+                pencere.startsWith("#") || pencere.startsWith("&") -> "kanal"
+                else -> "ozel"
+            }
+            if (buTur == tur) mesajlar.forEach { logDisiIsaretle(pencere, it) }
+        }
+        val kayit = kayitlar ?: return
+        val editor = kayit.edit()
+        for (ad in kayit.all.keys) {
+            val buTur = when {
+                ad == "Sunucu" -> "sunucu"
+                ad.startsWith("#") || ad.startsWith("&") -> "kanal"
+                else -> "ozel"
+            }
+            if (buTur == tur) {
+                editor.remove(ad)
+                sonKayitZamani.remove(ad)
+            }
+        }
+        editor.apply()
+    }
+
+    fun logSil(pencere: String) {
+        kayitlar?.edit()?.remove(pencere)?.apply()
+        sonKayitZamani.remove(pencere)
+        logDisiSatirlar.remove(pencere)
+        if (_pencereMesajlari.value.containsKey(pencere)) {
+            _pencereMesajlari.value = _pencereMesajlari.value + (pencere to emptyList())
+        }
     }
 
     @Volatile var bagliMi: Boolean = false
     private val _baglantiDurumu = MutableStateFlow("Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})")
     val baglantiDurumu: StateFlow<String> = _baglantiDurumu.asStateFlow()
 
+    // Baglanti istegi: kullanici bagli kalmak istiyor mu (otomatik
+    // yeniden baglanma araligi dahil). Arayuz, on plan servisini ve
+    // wake lock'u buna gore yonetir: gecici kopmada ikisi de yasar
+    // (yeniden baglanma arka planda calissin), kullanici kesince /
+    // /quit / cikista ikisi de durur, "bagli" bildirimi kalmaz.
+    private val _baglantiIstegi = MutableStateFlow(false)
+    val baglantiIstegi: StateFlow<Boolean> = _baglantiIstegi.asStateFlow()
+
     private val _pencereMesajlari = MutableStateFlow<Map<String, List<String>>>(mapOf("Sunucu" to emptyList()))
     val pencereMesajlari: StateFlow<Map<String, List<String>>> = _pencereMesajlari.asStateFlow()
 
     private val _kanalKullanicilari = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val kanalKullanicilari: StateFlow<Map<String, List<String>>> = _kanalKullanicilari.asStateFlow()
+
+    // Ek kurali (Ali, 2026-12-19): [SM] (% halfop) ve kulaklik
+    // (#Radyo'da op) eklerinden sadece SON alinan yetkinin eki
+    // gorunur, digeri kaybolur. Her yetkinin ilk goruldugu sira
+    // sayaci tutulur; yetki kaybedilirse o sira silinir, kalan ek
+    // geri gorunur; yetki yeniden alinirsa yeni (son) sirayi alir.
+    // Kalici degil: uygulama yeniden baslayinca ilk gorulen sira
+    // baz alinir. Deger: kucuk harfli nick -> (halfop sirasi,
+    // radyo op sirasi); yetki yoksa ilgili sira null.
+    private val _ekSirasi = MutableStateFlow<Map<String, Pair<Int?, Int?>>>(emptyMap())
+    val ekSirasi: StateFlow<Map<String, Pair<Int?, Int?>>> = _ekSirasi.asStateFlow()
+    private var ekSayaci = 0
+    private val ekKilidi = Any()
+
+    // Kullanici listelerinin TEK guncelleme kapisi: ek sirasini da
+    // ayni anda isler ki yetki kazanim/kaybi kacirilmasin.
+    private fun kullanicilariGuncelle(yeni: Map<String, List<String>>) {
+        synchronized(ekKilidi) {
+            // Multi-prefix NAMES ("~@%nick"): yetki on eklerin
+            // icinde aranir, sadece basta degil.
+            fun onEkler(uye: String) = uye.takeWhile { it in "~&@%+" }
+            val halfop = yeni.values.flatten()
+                .filter { '%' in onEkler(it) }
+                .map { temizNick(it).lowercase() }.toSet()
+            val radyo = yeni.entries
+                .filter { it.key.equals("#Radyo", true) || it.key.equals("&Radyo", true) }
+                .flatMap { it.value }
+                .filter { uye -> onEkler(uye).any { it in "~&@" } }
+                .map { temizNick(it).lowercase() }.toSet()
+            val guncel = _ekSirasi.value.toMutableMap()
+            for (nick in halfop + radyo) {
+                val eski = guncel[nick]
+                // Iki yetki ayni guncellemede ilk kez gorulurse sira
+                // esit yazilir; beraberlik UI'da tutarlidir (🎧 kazanir),
+                // dongu sirasi sonucu belirlemez.
+                val ikisiDeYeni = nick in halfop && nick in radyo &&
+                    eski?.first == null && eski?.second == null
+                val ortakSira = if (ikisiDeYeni) ++ekSayaci else null
+                val h = if (nick in halfop) eski?.first ?: ortakSira ?: ++ekSayaci else null
+                val r = if (nick in radyo) eski?.second ?: ortakSira ?: ++ekSayaci else null
+                guncel[nick] = h to r
+            }
+            guncel.keys.retainAll(halfop + radyo)
+            _ekSirasi.value = guncel
+            _kanalKullanicilari.value = yeni
+        }
+    }
+
+    // Nick degisiminde ek sirasi yeni nicke tasinir; boylece sadece
+    // nick degisti diye son alinan yetki degismez.
+    private fun ekNickDegisti(eskiNick: String, yeniNick: String) {
+        synchronized(ekKilidi) {
+            val eski = _ekSirasi.value[eskiNick.lowercase()] ?: return
+            _ekSirasi.value = _ekSirasi.value - eskiNick.lowercase() +
+                (yeniNick.lowercase() to eski)
+        }
+    }
 
     private val _pencereler = MutableStateFlow<List<String>>(listOf("Sunucu"))
     val pencereler: StateFlow<List<String>> = _pencereler.asStateFlow()
@@ -64,10 +323,53 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     val vurgulu: StateFlow<Set<String>> = _vurgulu.asStateFlow()
     private val _girisler = MutableStateFlow<Set<String>>(emptySet())
     val girisler: StateFlow<Set<String>> = _girisler.asStateFlow()
+    // Arayuzde secili pencere: buraya gelen mesaj/olay sekme rengi
+    // uretmez. Boylece aktif sekme mesaj gelince kirmizi/yesil olup
+    // pencere degistirilene kadar bayat renkte kalmaz.
+    @Volatile private var aktifPencereAdi = "Sunucu"
+    // Secili pencere kullanicinin gozu onunde mi: kilit ekrani,
+    // ayarlar, giris ekrani acikken veya uygulama arka plandayken
+    // degildir. O sirada gelen mention/ozel mesaj izsiz
+    // kaybolmasin: sekme isareti ve uyari satiri yine uretilir.
+    @Volatile private var aktifPencereGorunur = true
+
+    fun aktifPencereyiBildir(pencere: String, gorunur: Boolean = true) {
+        aktifPencereAdi = kanonik(pencere.trim())
+        aktifPencereGorunur = gorunur
+        if (gorunur) pencereOkundu(aktifPencereAdi)
+    }
+
+    private fun aktifPencereMi(pencere: String): Boolean =
+        aktifPencereGorunur &&
+            kanonik(pencere.trim()).equals(aktifPencereAdi, ignoreCase = true)
+
+    private fun sekmeIsaretle(
+        akis: MutableStateFlow<Set<String>>,
+        pencere: String
+    ) {
+        val hedef = kanonik(pencere.trim())
+        if (hedef.isBlank() || aktifPencereMi(hedef)) return
+        // Ayni pencerenin farkli buyuk/kucuk harfli eski kaydi kalmasin;
+        // sekme listesinde gorunen kanonik ad kullanilsin.
+        akis.value = akis.value.filterNot { it.equals(hedef, ignoreCase = true) }.toSet() + hedef
+    }
+
+    private fun okunmamisIsaretle(pencere: String) =
+        sekmeIsaretle(_okunmamis, pencere)
+
+    private fun vurguluIsaretle(pencere: String) =
+        sekmeIsaretle(_vurgulu, pencere)
+
+    private fun girisIsaretle(pencere: String) =
+        sekmeIsaretle(_girisler, pencere)
+
     fun pencereOkundu(pencere: String) {
-        _okunmamis.value = _okunmamis.value - pencere
-        _vurgulu.value = _vurgulu.value - pencere
-        _girisler.value = _girisler.value - pencere
+        _okunmamis.value = _okunmamis.value
+            .filterNot { it.equals(pencere, ignoreCase = true) }.toSet()
+        _vurgulu.value = _vurgulu.value
+            .filterNot { it.equals(pencere, ignoreCase = true) }.toSet()
+        _girisler.value = _girisler.value
+            .filterNot { it.equals(pencere, ignoreCase = true) }.toSet()
     }
 
     private val _globalMesaj = MutableStateFlow<Pair<Int, String>?>(null)
@@ -81,19 +383,293 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private val _sonOzelMesaj = MutableStateFlow<Pair<String, String>?>(null)
     val sonOzelMesaj: StateFlow<Pair<String, String>?> = _sonOzelMesaj.asStateFlow()
 
+    // Bildirim olaylari (ozel mesaj + kanal mention + notify).
+    // Kuyruk (Channel) kullanilir: hizli ard arda gelen mesajlarda
+    // tek StateFlow'daki gibi olaylar birbirini ezmez, hepsi sirayla
+    // arayuze ulasir. Arayuz gece modu/bildirim anahtari/aktif
+    // pencere kurallarina gore bildirim gosterir.
+    private val bildirimKuyrugu = Channel<BildirimOlayi>(Channel.UNLIMITED)
+    val bildirimler: Flow<BildirimOlayi> = bildirimKuyrugu.receiveAsFlow()
+    private var bildirimSayaci = 0
+    // Flood siniri: ayni kisiden dakikada en cok 5 bildirim;
+    // fazlasi sessizce dusurulur (mesajin kendisi pencerede durur).
+    private val bildirimZamanlari = mutableMapOf<String, ArrayDeque<Long>>()
+    private fun bildirimYayinla(pencere: String, gonderen: String, mention: Boolean,
+                                 notify: Boolean = false) {
+        if (!notify) {
+            val simdi = System.currentTimeMillis()
+            val zamanlar = bildirimZamanlari.getOrPut(gonderen.lowercase()) {
+                ArrayDeque()
+            }
+            while (zamanlar.isNotEmpty() && simdi - zamanlar.first() > 60_000)
+                zamanlar.removeFirst()
+            if (zamanlar.size >= 5) return
+            zamanlar.addLast(simdi)
+        }
+        bildirimSayaci++
+        bildirimKuyrugu.trySend(
+            BildirimOlayi(bildirimSayaci, pencere, gonderen, mention, notify))
+    }
+
+    // Ozel mesaj floodu: ayni kisiden dakikada 30'dan fazla ozel
+    // mesaj gelirse fazlasi sessizce dusurulur; pencere/log
+    // sinirsiz buyumez. Ayrica ozel pencere sayisi en cok 60:
+    // ustunde yeni ozel pencere acilmaz.
+    private val ozelMesajZamanlari = mutableMapOf<String, ArrayDeque<Long>>()
+    private val mentionZamanlari = mutableMapOf<String, ArrayDeque<Long>>()
+    private fun floodMu(harita: MutableMap<String, ArrayDeque<Long>>,
+                        gonderen: String, sinir: Int): Boolean {
+        val simdi = System.currentTimeMillis()
+        val zamanlar = harita.getOrPut(gonderen.lowercase()) { ArrayDeque() }
+        while (zamanlar.isNotEmpty() && simdi - zamanlar.first() > 60_000)
+            zamanlar.removeFirst()
+        if (zamanlar.size >= sinir) return true
+        zamanlar.addLast(simdi)
+        return false
+    }
+    private fun ozelFloodMu(gonderen: String): Boolean =
+        floodMu(ozelMesajZamanlari, gonderen, 30)
+
+    // Ozel pencere acan her yol (PRIVMSG, NOTICE, CTCP) ayni
+    // sinira uyar: ayni kisiden dakikada 30, toplam 60 ozel
+    // pencere. Asilirsa satir sessizce dusurulur.
+    private fun ozelPencereFloodMu(gonderen: String,
+                                   pencere: String): Boolean {
+        if (ozelFloodMu(gonderen)) return true
+        val pencereVar = _pencereler.value.any {
+            it.equals(pencere, ignoreCase = true)
+        }
+        if (pencereVar) return false
+        val ozelSayisi = _pencereler.value.count {
+            it != "Sunucu" && !it.startsWith("#") && !it.startsWith("&")
+        }
+        return ozelSayisi >= 60
+    }
+
     private val _pingMs = MutableStateFlow<Long?>(null)
     val pingMs: StateFlow<Long?> = _pingMs.asStateFlow()
 
+    // Kanal listesi: LIST cevabi (322 satirlari, 323 son).
+    // 322 satirlari once tamponda birikir; arayuz her satirda tum
+    // listeyi kopyalamak yerine kisa araliklarla toplu guncellenir.
+    private val _kanalListesi = MutableStateFlow<List<KanalBilgisi>>(emptyList())
+    val kanalListesi: StateFlow<List<KanalBilgisi>> = _kanalListesi.asStateFlow()
+    private val _kanalListesiYukleniyor = MutableStateFlow(false)
+    val kanalListesiYukleniyor: StateFlow<Boolean> = _kanalListesiYukleniyor.asStateFlow()
+    private val _kanalListesiHata = MutableStateFlow(false)
+    val kanalListesiHata: StateFlow<Boolean> = _kanalListesiHata.asStateFlow()
+    // /list komutu arayuze kanallar diyalogunu acmasini soyler.
+    // Kuyruk oldugu icin eski istek ekran yeniden kurulunca tekrar
+    // diyalog acmaz.
+    private val kanalListesiAcKuyrugu = Channel<Unit>(Channel.BUFFERED)
+    val kanalListesiAcIstekleri: Flow<Unit> =
+        kanalListesiAcKuyrugu.receiveAsFlow()
+    private val kanalListesiKilidi = Any()
+    private val kanalListesiTamponu = linkedMapOf<String, KanalBilgisi>()
+    private var kanalListesiNesli = 0
+    private var kanalListesiYayinIsi: Job? = null
+    private var kanalListesiZamanAsimiIsi: Job? = null
+
+    private fun kanalListesiniYayinla(nesil: Int) {
+        synchronized(kanalListesiKilidi) {
+            if (nesil == kanalListesiNesli) {
+                _kanalListesi.value = kanalListesiTamponu.values.toList()
+            }
+        }
+    }
+
+    private fun kanalListesiYayininiPlanla(nesil: Int) {
+        synchronized(kanalListesiKilidi) {
+            if (nesil != kanalListesiNesli ||
+                kanalListesiYayinIsi?.isActive == true) return
+            kanalListesiYayinIsi = scope.launch {
+                kotlinx.coroutines.delay(250)
+                synchronized(kanalListesiKilidi) {
+                    if (nesil == kanalListesiNesli) {
+                        kanalListesiYayinIsi = null
+                    }
+                }
+                kanalListesiniYayinla(nesil)
+            }
+        }
+    }
+
+    fun kanalListesiIste() {
+        synchronized(kanalListesiKilidi) {
+            kanalListesiNesli++
+            val nesil = kanalListesiNesli
+            kanalListesiTamponu.clear()
+            kanalListesiYayinIsi?.cancel()
+            kanalListesiYayinIsi = null
+            kanalListesiZamanAsimiIsi?.cancel()
+            _kanalListesi.value = emptyList()
+            _kanalListesiHata.value = false
+            _kanalListesiYukleniyor.value = true
+            kanalListesiZamanAsimiIsi = scope.launch {
+                kotlinx.coroutines.delay(15_000)
+                val zamanAsimi = synchronized(kanalListesiKilidi) {
+                    if (nesil == kanalListesiNesli &&
+                        _kanalListesiYukleniyor.value) {
+                        kanalListesiZamanAsimiIsi = null
+                        true
+                    } else false
+                }
+                if (zamanAsimi) {
+                    // Gelen satirlar kaybolmasin; kismi liste gosterilir
+                    // ama tamamlanmadigi hata + Yenile ile belli olur.
+                    kanalListesiniYayinla(nesil)
+                    _kanalListesiYukleniyor.value = false
+                    _kanalListesiHata.value = true
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) { hamGonder("LIST") }
+    }
+
+    fun kanalListesiAcVeIste() {
+        kanalListesiAcKuyrugu.trySend(Unit)
+        kanalListesiIste()
+    }
+
+    // Kanal modlari (324) ve ban listesi (367/368).
+    private val _kanalModlari = MutableStateFlow<KanalModBilgisi?>(null)
+    val kanalModlari: StateFlow<KanalModBilgisi?> = _kanalModlari.asStateFlow()
+    private val _banListesi = MutableStateFlow<List<BanBilgisi>>(emptyList())
+    val banListesi: StateFlow<List<BanBilgisi>> = _banListesi.asStateFlow()
+    private val _banListesiYukleniyor = MutableStateFlow(false)
+    val banListesiYukleniyor: StateFlow<Boolean> = _banListesiYukleniyor.asStateFlow()
+    @Volatile private var banListesiKanali = ""
+    // Kanal modu/ban hatasi (482 yetki yok vb.): diyalogda ve kanalda
+    // gosterilsin diye sayacli olay.
+    private val _kanalModHatasi = MutableStateFlow<Pair<Int, String>?>(null)
+    val kanalModHatasi: StateFlow<Pair<Int, String>?> = _kanalModHatasi.asStateFlow()
+    private var kanalModHataSayaci = 0
+
+    fun kanalModlariIste(kanal: String) {
+        _kanalModlari.value = null
+        _kanalModHatasi.value = null
+        scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal") }
+    }
+
+    fun kanalModuDegistir(kanal: String, mod: Char, acik: Boolean,
+                          parametre: String = "") {
+        val isaret = if (acik) "+" else "-"
+        val ek = if (parametre.isNotBlank()) " $parametre" else ""
+        scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal $isaret$mod$ek") }
+    }
+
+    fun banListesiIste(kanal: String, hatayiTemizle: Boolean = true) {
+        banListesiKanali = kanal
+        _banListesi.value = emptyList()
+        _banListesiYukleniyor.value = true
+        if (hatayiTemizle) _kanalModHatasi.value = null
+        scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +b") }
+    }
+
+    fun banKaldir(kanal: String, maske: String) {
+        _banListesi.value = _banListesi.value.filterNot { it.maske == maske }
+        scope.launch(Dispatchers.IO) {
+            hamGonder("MODE $kanal -b $maske")
+            // Yetki yoksa sunucu reddeder; listeyi tazeleyip gercek
+            // durumu goster (kaldirilamayan ban geri gelir).
+            kotlinx.coroutines.delay(700)
+            if (banListesiKanali.equals(kanal, true))
+                banListesiIste(kanal, hatayiTemizle = false)
+        }
+    }
+
+    // Notify listesi: ayarlardaki nickler ISON ile takip edilir.
+    // Deger: kucuk harfli nick -> cevrimici mi (bilinmiyorsa yok).
+    private val notifyDurumu = mutableMapOf<String, Boolean>()
+    private val notifyKilidi = Any()
+
+    private fun notifyNickleri(): List<String> =
+        (ayarlar?.getString("notifyNickler", "") ?: "")
+            .split(",").map { it.trim() }.filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+
+    // Ayar degisince ve periyodik olarak cagrilir; bagli degilse
+    // sessizce gecer. Liste bosalirsa bilinen durumlar temizlenir.
+    fun notifySorgula() {
+        if (!bagliMi || !kayitTamam) return
+        val nickler = notifyNickleri()
+        synchronized(notifyKilidi) {
+            notifyDurumu.keys.retainAll(nickler.map { it.lowercase() }.toSet())
+        }
+        if (nickler.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            hamGonder("ISON " + nickler.joinToString(" "))
+        }
+    }
+
+    // Kick olunca geri girme: kanal basina deneme sayisi ve son
+    // kick zamani; ust uste kicklenirse bekleme katlanir.
+    private val kickDenemeleri = mutableMapOf<String, Pair<Int, Long>>()
+    private val kickGeriGirisJoblari = mutableMapOf<String, Job>()
+
+    private fun kickGeriGirisIptal(kanal: String) {
+        kickGeriGirisJoblari.remove(kanal.lowercase())?.cancel()
+    }
+
+    // Arayuz icin gecerli nick akisi: mention vurgusu ayar
+    // nickine degil, su an gecerli nicke (nick degisimi / yedek
+    // nick sonrasi da) bakar.
+    private val _gecerliNick =
+        MutableStateFlow(DostYeriVarsayilan.VARSAYILAN_NICK)
+    val gecerliNickAkisi: StateFlow<String> = _gecerliNick.asStateFlow()
     private var aktifNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
+        set(value) {
+            field = value
+            _gecerliNick.value = value
+        }
+    // Arayuz icin: su an gecerli olan nick (yedek nicke dusulduyse o).
+    // Hareketler menusunde kendi nickini tanimak icin kullanilir.
+    val gecerliNick: String get() = aktifNick
+    // Son baglanilan sunucu kayitli ana sunucu mu (sifre kapsami).
+    // Istemcide tutulur: activity yenilense de sifirlanmaz,
+    // yabanci sunucuda girilen NickServ sifresi kayitli
+    // DostYeri sifresini ezemez.
+    @Volatile var bagliSunucuAnaMi: Boolean = true
+    // Istenen nick: baglanirken secilen (veya /nick ile degistirilen)
+    // nick. Aktif nick bundan farkliysa (dolu oldugu icin nick_ vb.)
+    // bosalinca geri alinir (ayarlardan kapatilabilir).
+    private var istenenNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
+    private var yedekNick: String = ""
+    private var yedekDenendi = false
+    private var kayitTamam = false
+    // Otomatik away: son mesaj yazma zamani + away durumu.
+    @Volatile private var sonYazmaZamani = System.currentTimeMillis()
+    @Volatile private var awayDurumu = false
     private var socket: Socket? = null
     private var writer: BufferedWriter? = null
     private var okumaJob: Job? = null
+    private var pingJob: Job? = null
     @Volatile private var bagliKal = false
+        set(value) {
+            field = value
+            _baglantiIstegi.value = value
+        }
     @Volatile private var baglantiNesli = 0
     private var sonHost = DostYeriVarsayilan.HOST
     private var sonPort = DostYeriVarsayilan.PORT_TCP
     private var sonKanal = DostYeriVarsayilan.VARSAYILAN_KANAL
     private var sonTls = false
+    // Yeniden baglanmada sunucu/NickServ/oper sifresi ve perform
+    // komutlari tekrar gonderilsin diye son baglanti parametreleri
+    // saklanir (sadece bellekte, diske yazilmaz).
+    private var sonSunucuSifresi = ""
+    private var sonNickServSifresi = ""
+    private var sonOperSifresi = ""
+    private var sonOzelKomutlar = ""
+    // Otomatik yeniden baglanma: bekleme giderek artar
+    // (3, 6, 12, ... en cok 300 sn), 10 denemeden sonra durulur.
+    // Elle baglanma sayaci sifirlar; kayit tamamlaninca (001) da
+    // sifirlanir. Durunca bagliKal=false olur; servis/wake lock
+    // arayuz etkisiyle kapanir, pil sonsuz yenmez.
+    private var yenidenBaglanmaDenemesi = 0
+    // Elle /away ile konulan away: oto-away bunu kaldirmaz,
+    // mesaj yazinca da kendiliginden kalkmaz.
+    @Volatile private var elleAway = false
 
     fun baglan(
         host: String = DostYeriVarsayilan.HOST,
@@ -105,33 +681,63 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         nickServSifresi: String = "",
         ozelKomutlar: String = "",
         alternatifNick: String = "",
-        operSifresi: String = ""
+        operSifresi: String = "",
+        otomatikYenidenBaglanma: Boolean = false
     ) {
+        if (!otomatikYenidenBaglanma) yenidenBaglanmaDenemesi = 0
         bagliKal = true
         sonHost = host; sonPort = port; sonKanal = ilkKanal; sonTls = useTls
+        sonSunucuSifresi = sunucuSifresi; sonNickServSifresi = nickServSifresi
+        sonOperSifresi = operSifresi; sonOzelKomutlar = ozelKomutlar
         baglantiNesli++
         val buNesil = baglantiNesli
         try { socket?.close() } catch (_: Exception) { }
         bagliKal = true
         aktifNick = nick.trim().ifBlank { DostYeriVarsayilan.VARSAYILAN_NICK }
+        istenenNick = aktifNick
+        yedekNick = alternatifNick.trim()
+            .ifBlank { ayarlar?.getString("yedekNick", "")?.trim() ?: "" }
+        yedekDenendi = false
+        kayitTamam = false
+        synchronized(notifyKilidi) { notifyDurumu.clear() }
+        kickGeriGirisJoblari.values.forEach { it.cancel() }
+        kickGeriGirisJoblari.clear()
+        awayDurumu = false
+        elleAway = false
+        sonYazmaZamani = System.currentTimeMillis()
         val hedefHost = host.trim().ifBlank { DostYeriVarsayilan.HOST }
 
         _baglantiDurumu.value = "Bağlanıyor ($hedefHost:$port)..."
         _pencereMesajlari.value = mapOf("Sunucu" to emptyList())
-        _kanalKullanicilari.value = emptyMap()
+        kullanicilariGuncelle(emptyMap())
         _pencereler.value = listOf("Sunucu")
+        _okunmamis.value = emptySet()
+        _vurgulu.value = emptySet()
+        _girisler.value = emptySet()
 
         okumaJob = scope.launch(Dispatchers.IO) {
             try {
                 val yeniSocket: Socket = if (useTls) {
                     val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-                    val sslSocket = factory.createSocket()
+                    val sslSocket = factory.createSocket() as javax.net.ssl.SSLSocket
                     sslSocket.connect(InetSocketAddress(hedefHost, port), 10_000)
+                    // Sertifika adi kontrolu: sahte sertifikayla
+                    // sifreler alinamasin. SNI + HTTPS kimlik dogrulama.
+                    sslSocket.sslParameters = sslSocket.sslParameters.apply {
+                        endpointIdentificationAlgorithm = "HTTPS"
+                        setServerNames(mutableListOf<javax.net.ssl.SNIServerName>(
+                            javax.net.ssl.SNIHostName(hedefHost)))
+                    }
+                    sslSocket.startHandshake()
                     sslSocket
                 } else {
                     val tcpSocket = Socket()
                     tcpSocket.connect(InetSocketAddress(hedefHost, port), 10_000)
                     tcpSocket
+                }
+                if (buNesil != baglantiNesli) {
+                    try { yeniSocket.close() } catch (_: Exception) { }
+                    return@launch
                 }
                 yeniSocket.keepAlive = true
                 yeniSocket.tcpNoDelay = true
@@ -139,8 +745,19 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 socket = yeniSocket
 
                 val reader = BufferedInputStream(yeniSocket.getInputStream())
-                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charset.forName("windows-1254")))
+                // Giden yazi UTF-8: emoji ve windows-1254 disi
+                // karakterler "?" olmadan gider; Turkce karakterler
+                // ve renk kodlari bozulmaz (sunucu UTF-8 kabul eder,
+                // gelen taraf da once UTF-8 cozulur).
+                val yeniWriter = BufferedWriter(OutputStreamWriter(yeniSocket.getOutputStream(), Charsets.UTF_8))
                 writer = yeniWriter
+                // Gecikmeli NickServ/oper/perform gonderimleri sadece
+                // KENDI baglantisina gitsin: hizli kopup baska sunucuya
+                // baglanilirsa eski sifreler yeni baglantiya gitmez.
+                val buBaglantiGecerli = {
+                    buNesil == baglantiNesli && socket === yeniSocket &&
+                        !yeniSocket.isClosed
+                }
 
                 pencereEkle("Sunucu")
                 mesajEkle("Sunucu", "*** $hedefHost:$port (${if (useTls) "TLS" else "TCP"}) bağlandı.")
@@ -149,36 +766,89 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
                 if (sunucuSifresi.isNotBlank()) hamGonder("PASS $sunucuSifresi")
                 hamGonder("NICK $aktifNick")
-                hamGonder("USER $aktifNick 0 * :DostYeriIRC")
+                hamGonder("USER DostyeriRC 0 * :DostYeriIRC") // ident sabit: DostyeriRC@ip
 
                 if (nickServSifresi.isNotBlank()) {
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(2_000)
-                        hamGonder("PRIVMSG NickServ :IDENTIFY $nickServSifresi")
+                        if (buBaglantiGecerli())
+                            hamGonder("PRIVMSG NickServ :IDENTIFY $nickServSifresi")
                     }
                 }
                 if (operSifresi.isNotBlank()) {
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(3_000)
+                        if (!buBaglantiGecerli()) return@launch
                         hamGonder("OPER $aktifNick $operSifresi")
                         // Whois bildirimleri snomask W ile gelir; oper olduktan
                         // sonra iste ki "size whois komutunu uyguladı" satırı düşsün.
                         kotlinx.coroutines.delay(1_500)
-                        hamGonder("MODE $aktifNick +s +W")
+                        if (buBaglantiGecerli())
+                            hamGonder("MODE $aktifNick +s +W")
                     }
                 }
-                ozelKomutlar.lines().map { it.trim() }.filter { it.isNotBlank() }.forEach { komut ->
+                // Perform komutlari tek is parcaciginda sirayla gider;
+                // her komuttan once nesil kontrolu yapilir.
+                val performKomutlari = ozelKomutlar.lines()
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                if (performKomutlari.isNotEmpty()) {
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(2_500)
-                        hamGonder(komut.removePrefix("/"))
+                        for (komut in performKomutlari) {
+                            if (!buBaglantiGecerli()) break
+                            hamGonder(komut.removePrefix("/"))
+                            kotlinx.coroutines.delay(300)
+                        }
                     }
                 }
                 ilkKanal.split(",").map { it.trim() }.filter { it.isNotBlank() }
                     .forEach { kanalaKatil(it) }
-                scope.launch(Dispatchers.IO) {
-                    while (yeniSocket.isConnected && !yeniSocket.isClosed) {
+                // Tek ping dongusu: yeni baglanti eskisini iptal eder;
+                // nesil/soket kontrolu de gec uyanan eski dongunun
+                // yeni baglantiya PING gondermesini engeller.
+                pingJob?.cancel()
+                pingJob = scope.launch(Dispatchers.IO) {
+                    while (buNesil == baglantiNesli && bagliMi &&
+                        socket === yeniSocket &&
+                        yeniSocket.isConnected && !yeniSocket.isClosed) {
                         hamGonder("PING ${System.currentTimeMillis()}")
                         kotlinx.coroutines.delay(45_000)
+                    }
+                }
+                // Otomatik away + nick geri alma: 30 sn'de bir bak.
+                // Away: X dk mesaj yazilmazsa AWAY, yazinca kaldirilir
+                // (mesajVeyaKomutGonder). Ayar kapaliyken away kaldirilir.
+                // Nick geri alma: istenen nick aktiften farkliysa 60 sn'de
+                // bir dene (spam yok; doluysa 433 sessizce yutulur).
+                scope.launch(Dispatchers.IO) {
+                    var sonGeriAlmaDenemesi = 0L
+                    var notifySayaci = 0
+                    while (yeniSocket.isConnected && !yeniSocket.isClosed &&
+                        buNesil == baglantiNesli) {
+                        kotlinx.coroutines.delay(30_000)
+                        if (!bagliMi) continue
+                        val otoAway = ayarlar?.getBoolean("otoAway", true) ?: true
+                        val awayDakika = (ayarlar?.getInt("otoAwayDakika", 10) ?: 10)
+                            .coerceIn(1, 120)
+                        if (otoAway && !awayDurumu &&
+                            System.currentTimeMillis() - sonYazmaZamani >=
+                                awayDakika * 60_000L) {
+                            awayDurumu = true
+                            hamGonder("AWAY :Uzaktayım")
+                        } else if (!otoAway && awayDurumu && !elleAway) {
+                            awayDurumu = false
+                            hamGonder("AWAY")
+                        }
+                        // Notify: 60 sn'de bir ISON ile yokla.
+                        notifySayaci++
+                        if (notifySayaci % 2 == 0) notifySorgula()
+                        val geriAl = ayarlar?.getBoolean("nickGeriAl", true) ?: true
+                        if (geriAl && kayitTamam &&
+                            !aktifNick.equals(istenenNick, true) &&
+                            System.currentTimeMillis() - sonGeriAlmaDenemesi >= 60_000) {
+                            sonGeriAlmaDenemesi = System.currentTimeMillis()
+                            hamGonder("NICK $istenenNick")
+                        }
                     }
                 }
 
@@ -187,17 +857,56 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     satiriIsle(satir)
                 }
             } catch (e: Exception) {
-                mesajEkle("Sunucu", "*** Bağlantı hatası: ${e.localizedMessage ?: e.message}")
+                if (buNesil == baglantiNesli) {
+                    val aciklama = when (e) {
+                        is java.net.UnknownHostException ->
+                            "Sunucu bulunamadı. Sunucu adresini kontrol edin."
+                        is java.net.ConnectException ->
+                            "Bağlantı reddedildi. Sunucu kapalı olabilir."
+                        is java.net.SocketTimeoutException ->
+                            "Bağlantı zaman aşımına uğradı. İnternetinizi kontrol edin."
+                        is javax.net.ssl.SSLException ->
+                            "Güvenli bağlantı kurulamadı. SSL ayarını kontrol edin."
+                        else ->
+                            "Bağlantı kurulamadı. İnternet bağlantınızı kontrol edin."
+                    }
+                    mesajEkle("Sunucu", "*** Bağlantı hatası: $aciklama")
+                }
             } finally {
                 if (buNesil != baglantiNesli) return@launch
                 bagliMi = false
                 _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
                 mesajEkle("Sunucu", "*** Bağlantı kapandı.")
                 if (bagliKal) {
-                    mesajEkle("Sunucu", "*** 5 saniye içinde yeniden bağlanılıyor...")
-                    scope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(3_000)
-                        if (bagliKal) baglan(sonHost, sonPort, aktifNick, sonKanal, sonTls)
+                    yenidenBaglanmaDenemesi++
+                    if (yenidenBaglanmaDenemesi > 10) {
+                        // Sunucu kapali/adres yanlis olabilir: sonsuz
+                        // deneme yok. bagliKal=false ile servis ve
+                        // wake lock da kapanir.
+                        bagliKal = false
+                        _baglantiDurumu.value =
+                            "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
+                        mesajEkle("Sunucu",
+                            "*** Yeniden bağlanma denemeleri bitti. " +
+                            "Sunucu kapalı veya adres yanlış olabilir; " +
+                            "tekrar bağlanmak için Bağlan'a basın.")
+                    } else {
+                        val beklemeSn = minOf(
+                            3L shl minOf(yenidenBaglanmaDenemesi - 1, 7), 300L)
+                        mesajEkle("Sunucu",
+                            "*** $beklemeSn saniye içinde yeniden bağlanılıyor " +
+                            "(deneme $yenidenBaglanmaDenemesi/10)...")
+                        scope.launch(Dispatchers.IO) {
+                            kotlinx.coroutines.delay(beklemeSn * 1000)
+                            if (bagliKal && buNesil == baglantiNesli)
+                                baglan(sonHost, sonPort, istenenNick, sonKanal, sonTls,
+                                    sunucuSifresi = sonSunucuSifresi,
+                                    nickServSifresi = sonNickServSifresi,
+                                    ozelKomutlar = sonOzelKomutlar,
+                                    alternatifNick = yedekNick,
+                                    operSifresi = sonOperSifresi,
+                                    otomatikYenidenBaglanma = true)
+                        }
                     }
                 }
             }
@@ -207,22 +916,32 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun kanalaKatil(kanalAdi: String) {
         val temiz = kanalAdi.trim()
         if (temiz.isBlank()) return
-        val kanal = if (temiz.startsWith("#") || temiz.startsWith("&")) temiz else "#$temiz"
+        // "/join #kanal anahtar": anahtar sekme adina yazilmaz,
+        // JOIN ile birlikte gider, logda maskelenir.
+        val parcalar = temiz.split(Regex("\\s+"), limit = 2)
+        val hamKanal = parcalar[0]
+        val anahtar = parcalar.getOrElse(1) { "" }.trim()
+        val kanal = if (hamKanal.startsWith("#") || hamKanal.startsWith("&"))
+            hamKanal else "#$hamKanal"
         pencereEkle(kanal)
         scope.launch(Dispatchers.IO) {
-            hamGonder("JOIN $kanal")
+            hamGonder(if (anahtar.isBlank()) "JOIN $kanal"
+                      else "JOIN $kanal $anahtar")
         }
     }
 
     fun pencereKapat(pencereHam: String) {
         val pencere = kanonik(pencereHam.trim())
         if (pencere == "Sunucu") return
+        kickGeriGirisIptal(pencere)
         scope.launch(Dispatchers.IO) {
             if (pencere.startsWith("#") || pencere.startsWith("&")) hamGonder("PART $pencere")
         }
         _pencereler.value = _pencereler.value.filterNot { it.equals(pencere, true) }
+        logDisiSatirlar.remove(pencere)
+        pencereOkundu(pencere)
         _pencereMesajlari.value = _pencereMesajlari.value - pencere
-        _kanalKullanicilari.value = _kanalKullanicilari.value - pencere
+        kullanicilariGuncelle(_kanalKullanicilari.value - pencere)
     }
 
     fun ozelPencereAc(kullaniciAdi: String) {
@@ -236,11 +955,14 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     // Sunucu Türkçe karakterleri windows-1254 ile gönderebilir; UTF-8 değilse ona düş.
     private fun satirOku(girdi: BufferedInputStream): String? {
+        // Satir uzunlugu sinirli (8 KB): sunucu satir sonu
+        // gondermeden veri yollarssa bellek dolmaz; fazlasi
+        // satir sonuna kadar okunup atilir.
         val tampon = ByteArrayOutputStream()
         var b = girdi.read()
         if (b == -1) return null
         while (b != -1 && b != '\n'.code) {
-            if (b != '\r'.code) tampon.write(b)
+            if (b != '\r'.code && tampon.size() < 8192) tampon.write(b)
             b = girdi.read()
         }
         val baytlar = tampon.toByteArray()
@@ -257,13 +979,30 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun temizNick(ham: String): String =
         ham.trim().trimStart('~', '&', '@', '%', '+')
 
-    private fun yetkiSirasi(ham: String): Int = when {
-        ham.startsWith("~") -> 0
-        ham.startsWith("&") -> 1
-        ham.startsWith("@") -> 2
-        ham.startsWith("%") -> 3
-        ham.startsWith("+") -> 4
-        else -> 5
+    // Mention sadece nick kelime olarak gecince: renk kodlari atilir,
+    // nick baska bir kelimenin/nickin parcasiysa (orn. icinde geciyorsa)
+    // mention sayilmaz. Boylece konu/bot satirlari yanlis uyari uretmez.
+    private fun nickGeciyorMu(metin: String): Boolean {
+        if (aktifNick.isBlank()) return false
+        val temiz = metin.replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
+            .replace(Regex("\u0004([0-9A-Fa-f]{6})?(,[0-9A-Fa-f]{6})?"), "")
+            .replace(Regex("[\u0002\u0004\u0011\u001D\u001E\u001F\u000F\u0016]"), "")
+        val desen = Regex("(?i)(?<![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])" +
+            Regex.escape(aktifNick) + "(?![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])")
+        return desen.containsMatchIn(temiz)
+    }
+
+    private fun yetkiSirasi(ham: String): Int {
+        // Multi-prefix ("~@%nick"): en yuksek on ek belirler.
+        val onEkler = ham.takeWhile { it in "~&@%+" }
+        return when {
+            '~' in onEkler -> 0
+            '&' in onEkler -> 1
+            '@' in onEkler -> 2
+            '%' in onEkler -> 3
+            '+' in onEkler -> 4
+            else -> 5
+        }
     }
 
     // Aynı nick tek satırda, en yüksek yetkisiyle; yetkiye göre, içinde alfabetik.
@@ -282,17 +1021,28 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     }
 
     private fun satiriIsle(satir: String) {
-        if (satir.startsWith("PING")) {
-            val payload = satir.removePrefix("PING").trim()
+        // Komut, satirin komut konumundan okunur: [:onek] KOMUT ...
+        // Mesaj/konu/MOTD iceriginde gecen MODE, PONG, 433 gibi
+        // kelimeler komut sanilmaz.
+        val onEk = if (satir.startsWith(":"))
+            satir.substring(1).substringBefore(" ") else ""
+        val komutGovde = if (satir.startsWith(":"))
+            satir.substringAfter(" ", missingDelimiterValue = "") else satir
+        val komut = komutGovde.substringBefore(" ").uppercase()
+        val komutArgumanlari =
+            komutGovde.substringAfter(" ", missingDelimiterValue = "")
+
+        if (komut == "PING") {
+            val payload = komutArgumanlari.trim()
             scope.launch(Dispatchers.IO) {
                 hamGonder("PONG $payload")
             }
             return
         }
 
-        if (satir.contains(" PONG ")) {
-            val damga = satir.substringAfterLast(":").trim().toLongOrNull()
-                ?: satir.substringAfterLast(" ").trim().toLongOrNull()
+        if (komut == "PONG") {
+            val damga = komutArgumanlari.substringAfterLast(":").trim().toLongOrNull()
+                ?: komutArgumanlari.substringAfterLast(" ").trim().toLongOrNull()
             if (damga != null) {
                 val olculen = System.currentTimeMillis() - damga
                 val onceki = _pingMs.value
@@ -305,9 +1055,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         // (gönderen sunucu adı/servis, örn. whois uygulandı bildirimi)
         // her zaman "Sunucu" penceresine; kanal notice'ı kanala,
         // kullanıcıdan gelen özel notice gönderenin penceresine gider.
-        val onEk = if (satir.startsWith(":")) satir.substring(1).substringBefore(" ") else ""
-        val komutGovde = if (satir.startsWith(":")) satir.substringAfter(" ") else satir
-        val noticeKomutu = komutGovde.substringBefore(" ").uppercase()
+        val noticeKomutu = komut
             .takeIf { it in setOf("NOTICE", "WALLOPS", "GLOBOPS", "CHATOPS", "LOCOPS") }
         if (noticeKomutu != null) {
             val gonderen = onEk.substringBefore("!").ifBlank { DostYeriVarsayilan.SUNUCU_ADI }
@@ -324,21 +1072,50 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 "memoserv", "hostserv", "botserv", "statserv")
             val sunucudan = !onEk.contains("!") || gonderen.contains(".") ||
                 servisler.contains(gonderen.lowercase())
+            // Global duyurulari ust kayan yaziya ek olarak ozel
+            // mesajlar grubundaki "Global" penceresinde toplanir.
+            // Pencere kapatilsa bile sonraki Global mesajinda
+            // mesajEkle/pencereEkle yoluyla yeniden acilir; Sunucu
+            // penceresine ayrica yazilmaz.
+            val globalMi = noticeKomutu == "NOTICE" &&
+                gonderen.equals("Global", ignoreCase = true)
             val pencere = when {
+                globalMi -> "Global"
                 temizHedef.startsWith("#") || temizHedef.startsWith("&") -> temizHedef
                 noticeKomutu != "NOTICE" -> "Sunucu"
                 sunucudan -> "Sunucu"
                 hedef.equals(aktifNick, ignoreCase = true) -> gonderen
                 else -> "Sunucu"
             }
+            // Ozel NOTICE de flood sinirina uyar (servis/Global
+            // ve kanal notice'lari haric).
+            if (pencere == gonderen && !sunucudan && !globalMi &&
+                !gonderen.equals(aktifNick, ignoreCase = true) &&
+                ozelPencereFloodMu(gonderen, pencere)) return
             mesajEkle(pencere, "-$gonderen- $metin")
-            if (pencere == "Sunucu" && sunucudan) {
+            val ctcpMi = metin.startsWith("\u0001") &&
+                !metin.startsWith("\u0001ACTION ")
+            if (!ctcpMi && globalMi) {
+                // Ozel mesaj gibi yeni mesaj kirmizisi; aktif
+                // penceredeyse yardimci fonksiyon isaretlemez.
+                // Bildirim uretilmez, kayan yazi zaten haber verir.
+                okunmamisIsaretle("Global")
+            } else if (!ctcpMi && pencere == "Sunucu" && sunucudan) {
                 // Oper/sunucu bildirimi gözden kaçmasın: Sunucu sekmesi vurgulansın.
-                _okunmamis.value = _okunmamis.value + "Sunucu"
-                _vurgulu.value = _vurgulu.value + "Sunucu"
-            } else if (pencere == gonderen) {
-                _okunmamis.value = _okunmamis.value + pencere
-                _vurgulu.value = _vurgulu.value + pencere
+                okunmamisIsaretle("Sunucu")
+                vurguluIsaretle("Sunucu")
+            } else if (!ctcpMi &&
+                (pencere.startsWith("#") || pencere.startsWith("&")) &&
+                !gonderen.equals(aktifNick, ignoreCase = true)) {
+                // Kanal NOTICE'i de yeni mesajdir: kirmizi; nick
+                // kelime olarak geciyorsa mention yesili oncelikli olur.
+                okunmamisIsaretle(pencere)
+                if (nickGeciyorMu(metin)) vurguluIsaretle(pencere)
+            } else if (!ctcpMi && pencere == gonderen &&
+                !gonderen.equals(aktifNick, ignoreCase = true)) {
+                // Ozel mesaj sekmesi kirmizi olur (okunmamis); yesil
+                // sadece kanalda nick mention icin.
+                okunmamisIsaretle(pencere)
             }
             if (gonderen.equals("NickServ", true)) {
                 val kucuk = metin.lowercase()
@@ -354,46 +1131,79 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             }
             return
         }
-        if (satir.startsWith(":") && satir.contains(" MODE ")) {
-            val gonderen = satir.substring(1).substringBefore("!")
-            val kalan = satir.substringAfter(" MODE ")
+        if (satir.startsWith(":") && komut == "MODE") {
+            val gonderen = onEk.substringBefore("!")
+            val kalan = komutArgumanlari
             val hedef = kalan.substringBefore(" ")
             val degisiklik = kalan.substringAfter(" ", missingDelimiterValue = "")
-            if (hedef.startsWith("#")) {
+            if (hedef.startsWith("#") || hedef.startsWith("&")) {
                 mesajEkle(hedef, "** $gonderen, $degisiklik modunu ayarladı")
-                _girisler.value = _girisler.value + hedef
+                girisIsaretle(hedef)
                 scope.launch(Dispatchers.IO) { hamGonder("NAMES $hedef") }
+                // Kanal ayarlari ekrani bu kanali gosteriyorsa modlari
+                // tazele ki anahtarlar gercek durumu gostersin.
+                if (_kanalModlari.value?.kanal?.equals(hedef, true) == true) {
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(300)
+                        hamGonder("MODE $hedef")
+                    }
+                }
             }
             return
         }
-        val privmsgIndex = satir.indexOf(" PRIVMSG ")
-        if (satir.startsWith(":") && privmsgIndex != -1) {
-            val gonderen = satir.substring(1, privmsgIndex).substringBefore("!")
+        if (satir.startsWith(":") && komut == "PRIVMSG") {
+            val gonderen = onEk.substringBefore("!")
             if (yoksayilanlar.contains(gonderen.lowercase())) return
-            val kalan = satir.substring(privmsgIndex + " PRIVMSG ".length)
+            val kalan = komutArgumanlari
             val hedef = kalan.substringBefore(" ")
             val metin = kalan.substringAfter(" :", missingDelimiterValue = kalan)
 
             val temizHedef2 = hedef.trimStart('+', '@', '%')
             val pencere = if (hedef.equals(aktifNick, ignoreCase = true)) gonderen else temizHedef2
+            val ctcpMi = metin.startsWith("\u0001") &&
+                !metin.startsWith("\u0001ACTION ")
+            // Flood siniri: cok hizli ozel mesaj fazlasi sessizce
+            // dusurulur; yeni ozel pencere sayisi da sinirli.
+            // CTCP de ozel pencere actigi icin sinira dahildir.
+            if (pencere == gonderen &&
+                !gonderen.equals(aktifNick, ignoreCase = true)) {
+                if (ozelPencereFloodMu(gonderen, pencere)) return
+            }
             if (pencere == gonderen) {
                 _sonOzelMesaj.value = gonderen to metin
-                if (!_okunmamis.value.contains(pencere)) {
+                if (!ctcpMi && !gonderen.equals(aktifNick, ignoreCase = true)) {
+                    bildirimYayinla(pencere, gonderen, mention = false)
+                }
+                if (!ctcpMi && !aktifPencereMi(pencere) &&
+                    _okunmamis.value.none { it.equals(pencere, ignoreCase = true) }) {
                     _pencereler.value.filter { it != pencere }.forEach {
                         mesajEkle(it, "** $gonderen'den yeni özel mesaj")
                     }
                 }
-            } else if (metin.contains(aktifNick, ignoreCase = true) &&
+            } else if (nickGeciyorMu(metin) &&
                 !gonderen.equals(aktifNick, ignoreCase = true)) {
-                _pencereler.value.filter { it != pencere }.forEach {
-                    mesajEkle(it, "** $gonderen, $pencere kanalında takma adınızı söyledi")
+                // Mention floodu: dakikada 30'dan fazlasinda bildirim
+                // ve diger pencerelere uyari satiri uretilmez;
+                // mesajin kendisi kanalda gorunmeye devam eder.
+                val mentionFlood = !ctcpMi &&
+                    floodMu(mentionZamanlari, gonderen, 30)
+                if (!ctcpMi && !mentionFlood)
+                    bildirimYayinla(pencere, gonderen, mention = true)
+                if (!ctcpMi && !mentionFlood && !aktifPencereMi(pencere)) {
+                    _pencereler.value.filter { it != pencere }.forEach {
+                        mesajEkle(it, "** $gonderen, $pencere kanalında takma adınızı söyledi")
+                    }
                 }
             }
             pencereEkle(pencere)
-            if (!gonderen.equals(aktifNick, true)) {
-                _okunmamis.value = _okunmamis.value + pencere
-                if (pencere == gonderen || metin.contains(aktifNick, true)) {
-                    _vurgulu.value = _vurgulu.value + pencere
+            if (!ctcpMi && !gonderen.equals(aktifNick, true)) {
+                // Yeni mesaj (kanal/ozel): sekme kirmizi (okunmamis).
+                // Yesil (vurgulu) sadece kanalda nick kelime olarak
+                // gecince; ozel mesajin kendisi yesil yapmaz. Aktif
+                // pencere yardimci fonksiyonlarda isaretlenmez.
+                okunmamisIsaretle(pencere)
+                if (pencere != gonderen && nickGeciyorMu(metin)) {
+                    vurguluIsaretle(pencere)
                 }
             }
             if (metin.startsWith("\u0001ACTION ") && metin.endsWith("\u0001")) {
@@ -406,9 +1216,76 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             return
         }
 
-        if (satir.contains(" 353 ")) {
+        // Konu degisimi: ham satir Sunucu'ya dusmesin, ilgili kanalda
+        // duzgun satir olsun. Sekmeyi kirmizi yapmaz, en fazla amber.
+        // Mention da sayilmaz (konu metninde nick gecse bile uyari yok).
+        // Oneksiz gelse bile komut konumundan taninir; bilinmeyen
+        // satir yedegine dusup Sunucu'ya ham gidemez. Pencere acik
+        // degilse (kanal kapatilmis/girilmemis) pencere yeniden
+        // acilmaz ve satir hicbir yere dusmez.
+        if (komut == "TOPIC") {
+            val nick = onEk.substringBefore("!")
+            val kalan = komutGovde.substringAfter(" ", missingDelimiterValue = "")
+            val kanal = kalan.substringBefore(" ").trim()
+            val konu = if (kalan.contains(" :")) kalan.substringAfter(" :")
+                else kalan.substringAfter(" ", missingDelimiterValue = "")
+            if ((kanal.startsWith("#") || kanal.startsWith("&")) &&
+                _pencereler.value.any { it.equals(kanal, ignoreCase = true) }) {
+                mesajEkle(kanal, "** $nick $kanal konusunu değiştirdi: $konu")
+                girisIsaretle(kanonik(kanal))
+            }
+            return
+        }
+        if (satir.startsWith(":") && komut == "KICK") {
+            val nick = onEk.substringBefore("!")
+            val kalan = komutGovde.substringAfter(" ", missingDelimiterValue = "")
+            val kanal = kalan.substringBefore(" ").trim()
+            val hedef = kalan.substringAfter(" ", missingDelimiterValue = "").substringBefore(" ").trim()
+            val sebep = if (kalan.contains(" :")) kalan.substringAfter(" :") else ""
+            if (kanal.startsWith("#") || kanal.startsWith("&")) {
+                mesajEkle(kanal, "** $hedef, $nick tarafından $kanal kanalından atıldı" +
+                    if (sebep.isNotBlank()) " ($sebep)" else "")
+                girisIsaretle(kanonik(kanal))
+                kullaniciCikar(kanonik(kanal), hedef)
+                // Kendimiz atildiysak ve ayar aciksa geri gir: ilk
+                // sefer 3 sn, ust uste kicklenirse bekleme katlanir
+                // (3, 6, 12, 24, 48, en cok 60 sn). Banliysak sunucu
+                // 474 ile reddeder ve deneme birakilir.
+                if (hedef.equals(aktifNick, true) &&
+                    (ayarlar?.getBoolean("kickGeriGir", true) ?: true)) {
+                    val anahtar = kanal.lowercase()
+                    val simdi = System.currentTimeMillis()
+                    val onceki = kickDenemeleri[anahtar]
+                    val deneme = if (onceki == null ||
+                        simdi - onceki.second > 5 * 60_000L) 1 else onceki.first + 1
+                    kickDenemeleri[anahtar] = deneme to simdi
+                    val beklemeSn = minOf(3L shl minOf(deneme - 1, 5), 60L)
+                    mesajEkle(kanal, "** $beklemeSn saniye içinde $kanal kanalına geri girilecek")
+                    val nesil = baglantiNesli
+                    kickGeriGirisJoblari.remove(anahtar)?.cancel()
+                    kickGeriGirisJoblari[anahtar] = scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(beklemeSn * 1000)
+                        if (bagliKal && bagliMi && nesil == baglantiNesli &&
+                            (ayarlar?.getBoolean("kickGeriGir", true) ?: true) &&
+                            _pencereler.value.any { it.equals(kanal, true) }) {
+                            hamGonder("JOIN $kanal")
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if (satir.startsWith(":") && komut == "INVITE") {
+            val nick = onEk.substringBefore("!")
+            val kanal = komutGovde.substringAfterLast(" ").removePrefix(":").trim()
+            mesajEkle("Sunucu", "** $nick sizi $kanal kanalına davet etti")
+            okunmamisIsaretle("Sunucu")
+            return
+        }
+
+        if (komut == "353") {
             // :sunucu 353 nick = #kanal :~kurucu &yonetici @op %halfop +voice uye
-            val kanal = kanonik(satir.substringAfter(" 353 ").split(" ")
+            val kanal = kanonik(komutArgumanlari.split(" ")
                 .firstOrNull { it.startsWith("#") || it.startsWith("&") } ?: "")
             val uyelerStr = satir.substringAfterLast(" :", missingDelimiterValue = "").trim()
             if (kanal.isNotBlank() && uyelerStr.isNotBlank()) {
@@ -419,75 +1296,247 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 scope.launch(Dispatchers.Main) {
                     val mevcut = if (simdi - onceki > 2000) emptyList()
                         else _kanalKullanicilari.value[kanal].orEmpty()
-                    _kanalKullanicilari.value = _kanalKullanicilari.value +
-                        (kanal to kullanicilariSirala(mevcut + yeniUyeler))
+                    kullanicilariGuncelle(_kanalKullanicilari.value +
+                        (kanal to kullanicilariSirala(mevcut + yeniUyeler)))
                 }
             }
             return
         }
 
-        if (satir.startsWith(":") && satir.contains(" JOIN ")) {
-            val nick = satir.substring(1).substringBefore("!")
-            val kanal = satir.substringAfter(" JOIN ").substringBefore(" ").removePrefix(":").trim()
+        if (satir.startsWith(":") && komut == "JOIN") {
+            val nick = onEk.substringBefore("!")
+            val kanal = komutArgumanlari.substringBefore(" ").removePrefix(":").trim()
             if (kanal.isNotBlank()) {
                 pencereEkle(kanal)
-                mesajEkle(kanal, "** $nick $kanal kanalına katıldı")
-                if (!nick.equals(aktifNick, true)) _girisler.value = _girisler.value + kanal
+                if (girisCikisGosterMi())
+                    mesajEkle(kanal, "** $nick $kanal kanalına katıldı")
+                if (!nick.equals(aktifNick, true)) girisIsaretle(kanal)
                 kullaniciEkle(kanal, nick)
             }
             return
         }
 
-        if (satir.startsWith(":") && satir.contains(" NICK ")) {
-            val eskiNick = satir.substring(1).substringBefore("!")
-            val yeniNick = satir.substringAfter(" NICK ").removePrefix(":").trim()
+        if (satir.startsWith(":") && komut == "NICK") {
+            val eskiNick = onEk.substringBefore("!")
+            val yeniNick = komutArgumanlari.removePrefix(":").trim()
             if (yeniNick.isNotBlank()) {
                 if (eskiNick.equals(aktifNick, true)) aktifNick = yeniNick
-                _pencereler.value.filter { it.startsWith("#") }.forEach { kanal ->
+                // Istenen nicki kullanan kisi nick degistirdiyse nick
+                // bosaldi: hemen geri almayi dene.
+                if (eskiNick.equals(istenenNick, true) &&
+                    !aktifNick.equals(istenenNick, true) &&
+                    (ayarlar?.getBoolean("nickGeriAl", true) ?: true)) {
+                    scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
+                }
+                ekNickDegisti(eskiNick, yeniNick)
+                _pencereler.value.filter { it.startsWith("#") || it.startsWith("&") }.forEach { kanal ->
                     val uyeler = _kanalKullanicilari.value[kanal].orEmpty()
                     if (uyeler.any { temizNick(it).equals(eskiNick, true) }) {
                         mesajEkle(kanal, "** $eskiNick takma adını $yeniNick olarak değiştirdi")
-                        _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to
+                        kullanicilariGuncelle(_kanalKullanicilari.value + (kanal to
                             kullanicilariSirala(uyeler.map {
                                 val onEk = it.takeWhile { c -> c in "~&@%+" }
                                 if (temizNick(it).equals(eskiNick, true)) onEk + yeniNick else it
-                            }))
+                            })))
                     }
                 }
             }
             return
         }
 
-        if (satir.startsWith(":") && satir.contains(" PART ")) {
-            val nick = satir.substring(1).substringBefore("!")
-            val kanal = satir.substringAfter(" PART ").substringBefore(" ").trim()
+        if (satir.startsWith(":") && komut == "PART") {
+            val nick = onEk.substringBefore("!")
+            val kanal = komutArgumanlari.substringBefore(" ").trim()
             if (kanal.isNotBlank()) {
-                mesajEkle(kanal, "** $nick $kanal kanalından ayrıldı")
-                _girisler.value = _girisler.value + kanal
-                kullaniciCikar(kanal, nick)
+                if (nick.equals(aktifNick, ignoreCase = true)) {
+                    // Kendi PART yankimiz: pencere uzun basma//part ile
+                    // zaten kapatildiysa mesajEkle onu geri acmasin.
+                    // Sadece kullanici listesinden kendimizi dusur.
+                    kullaniciCikar(kanal, nick)
+                } else {
+                    if (girisCikisGosterMi())
+                        mesajEkle(kanal, "** $nick $kanal kanalından ayrıldı")
+                    girisIsaretle(kanal)
+                    kullaniciCikar(kanal, nick)
+                }
             }
             return
         }
 
-        if (satir.startsWith(":") && satir.contains(" QUIT")) {
-            val nick = satir.substring(1).substringBefore("!")
+        if (satir.startsWith(":") && komut == "QUIT") {
+            val nick = onEk.substringBefore("!")
+            // Istenen nicki kullanan kisi ciktiysa nick bosaldi:
+            // hemen geri almayi dene.
+            if (nick.equals(istenenNick, true) &&
+                !aktifNick.equals(istenenNick, true) &&
+                (ayarlar?.getBoolean("nickGeriAl", true) ?: true)) {
+                scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
+            }
             val sebep = satir.substringAfter(" :", missingDelimiterValue = "")
                 .replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
                 .replace(Regex("[\u0002\u001D\u001F\u000F]"), "")
                 .replace(Regex("\\s+"), " ").trim()
-            _pencereler.value.filter { it.startsWith("#") }.forEach { kanal ->
-                if (_kanalKullanicilari.value[kanal].orEmpty().any { temizNick(it).equals(nick, true) }) {
+            _pencereler.value.filter { it.startsWith("#") || it.startsWith("&") }.forEach { kanal ->
+                if (girisCikisGosterMi() &&
+                    _kanalKullanicilari.value[kanal].orEmpty().any { temizNick(it).equals(nick, true) }) {
                     mesajEkle(kanal, "** $nick çıktı ($sebep)")
                 }
                 kullaniciCikar(kanal, nick)
             }
             return
         }
-        if (satir.contains(" 433 ")) {
-            val alt = aktifNick + "_"
+        // Kanal listesi cevabi: 321 baslangic, 322 kanal satiri,
+        // 323 son. Sunucu penceresine ham satir dusmez.
+        val listeSatiri = Regex("^:\\S+ 322 \\S+ (\\S+) (\\d+) ?:(.*)$").find(satir)
+        if (listeSatiri != null) {
+            val kanalAdi = listeSatiri.groupValues[1]
+            val sayi = listeSatiri.groupValues[2].toIntOrNull() ?: 0
+            val konu = listeSatiri.groupValues[3]
+                .replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
+                .replace(Regex("[\u0002\u001D\u001F\u000F\u0016]"), "").trim()
+            val nesil = synchronized(kanalListesiKilidi) {
+                kanalListesiTamponu[kanalAdi.lowercase()] =
+                    KanalBilgisi(kanalAdi, sayi, konu)
+                kanalListesiNesli
+            }
+            kanalListesiYayininiPlanla(nesil)
+            return
+        }
+        if (komut == "321" || komut == "323") {
+            if (komut == "323") {
+                val nesil = synchronized(kanalListesiKilidi) {
+                    kanalListesiYayinIsi?.cancel()
+                    kanalListesiYayinIsi = null
+                    kanalListesiZamanAsimiIsi?.cancel()
+                    kanalListesiZamanAsimiIsi = null
+                    kanalListesiNesli
+                }
+                kanalListesiniYayinla(nesil)
+                _kanalListesiYukleniyor.value = false
+                _kanalListesiHata.value = false
+            }
+            return
+        }
+        if (komut == "433") {
+            // Dolu olan nick hangisi? :sunucu 433 * denenenNick :...
+            val denenen = komutArgumanlari.split(" ")
+                .getOrNull(1)?.takeIf { it.isNotBlank() } ?: aktifNick
+            if (kayitTamam && denenen.equals(istenenNick, true) &&
+                !aktifNick.equals(istenenNick, true)) {
+                // Nick geri alma denemesi tutmadi; aktif nick aynen
+                // kalir, sessizce vazgecilir (periyodik deneme surer).
+                return
+            }
+            val alt = if (!yedekDenendi && yedekNick.isNotBlank() &&
+                !yedekNick.equals(denenen, true)) {
+                yedekDenendi = true
+                yedekNick
+            } else denenen + "_"
             aktifNick = alt
             scope.launch(Dispatchers.IO) { hamGonder("NICK $alt") }
             mesajEkle("Sunucu", "** Nick kullanımda, $alt deneniyor")
+            return
+        }
+        // Notify cevabi (ISON): 303 cevrimici nickleri listeler.
+        val isonCevabi = Regex("^:\\S+ 303 \\S+ ?:(.*)$").find(satir)
+        if (isonCevabi != null) {
+            val cevrimici = isonCevabi.groupValues[1].split(" ")
+                .map { it.trim() }.filter { it.isNotBlank() }
+                .associateBy { it.lowercase() }
+            synchronized(notifyKilidi) {
+                for (nick in notifyNickleri()) {
+                    if (nick.equals(aktifNick, true)) continue
+                    val anahtar = nick.lowercase()
+                    val simdiCevrimici = cevrimici.containsKey(anahtar)
+                    val onceki = notifyDurumu[anahtar]
+                    if (onceki == null) {
+                        // Ilk yoklama: sadece satir, bildirim yok.
+                        if (simdiCevrimici) {
+                            mesajEkle("Sunucu", "** Notify: $nick çevrimiçi")
+                            okunmamisIsaretle("Sunucu")
+                        }
+                    } else if (simdiCevrimici && !onceki) {
+                        mesajEkle("Sunucu", "** Notify: $nick çevrimiçi oldu")
+                        okunmamisIsaretle("Sunucu")
+                        vurguluIsaretle("Sunucu")
+                        bildirimYayinla("Sunucu", nick, mention = false, notify = true)
+                    } else if (!simdiCevrimici && onceki) {
+                        mesajEkle("Sunucu", "** Notify: $nick çevrimdışı oldu")
+                        okunmamisIsaretle("Sunucu")
+                    }
+                    notifyDurumu[anahtar] = simdiCevrimici
+                }
+            }
+            return
+        }
+        // Kanal modu cevabi (324): :sunucu 324 nick #kanal +modlar [parametreler]
+        val modCevabi = Regex("^:\\S+ 324 \\S+ (\\S+) (\\S+)(?: (.*))?$").find(satir)
+        if (modCevabi != null) {
+            val kanal = modCevabi.groupValues[1]
+            val modlar = modCevabi.groupValues[2].removePrefix("+")
+            val parametreler = modCevabi.groupValues[3]
+                .split(" ").map { it.trim() }.filter { it.isNotBlank() }
+            // Parametre alan modlar sirasiyla parametreleri tuketir.
+            val parametreMap = mutableMapOf<Char, String>()
+            var sira = 0
+            for (mod in modlar) {
+                if (mod in "klfjL" && sira < parametreler.size) {
+                    parametreMap[mod] = parametreler[sira++]
+                }
+            }
+            _kanalModlari.value = KanalModBilgisi(kanal, modlar, parametreMap)
+            return
+        }
+        // Ban listesi (367 satir, 368 son).
+        val banSatiri = Regex("^:\\S+ 367 \\S+ (\\S+) (\\S+)(?: (\\S+))?(?: (\\d+))?").find(satir)
+        if (banSatiri != null) {
+            val kanal = banSatiri.groupValues[1]
+            if (kanal.equals(banListesiKanali, true)) {
+                val maske = banSatiri.groupValues[2]
+                _banListesi.value = _banListesi.value
+                    .filterNot { it.maske == maske } + BanBilgisi(
+                        maske,
+                        banSatiri.groupValues[3],
+                        banSatiri.groupValues[4].toLongOrNull() ?: 0L)
+            }
+            return
+        }
+        if (Regex("^:\\S+ 368 ").containsMatchIn(satir)) {
+            _banListesiYukleniyor.value = false
+            return
+        }
+        // Kanal modu / ban / giris hatalari: ham satir yerine kanalda
+        // duzgun satir + acik diyalogda hata. 474 (banli) geri girme
+        // denemesini de birakir.
+        val hataCevabi = Regex("^:\\S+ (471|472|473|474|475|476|477|482|467) \\S+ (\\S+) ?:(.*)$")
+            .find(satir)
+        if (hataCevabi != null) {
+            val kod = hataCevabi.groupValues[1]
+            val kanal = hataCevabi.groupValues[2]
+            val aciklama = when (kod) {
+                "471" -> "kanal dolu"
+                "472" -> "bilinmeyen kanal modu"
+                "473" -> "kanal davetli, davet olmadan girilemez"
+                "474" -> "kanaldan banlısınız"
+                "475" -> "kanal şifresi yanlış"
+                "476" -> "geçersiz kanal maskesi"
+                "477" -> "kanala girmek için kayıtlı nick gerekli"
+                "482" -> "kanal operatörü değilsiniz"
+                "467" -> "kanal şifresi zaten ayarlı"
+                else -> "sunucu isteği kabul etmedi"
+            }
+            if (kod == "474") kickGeriGirisIptal(kanal)
+            if (kanal.startsWith("#") || kanal.startsWith("&")) {
+                mesajEkle(kanal, "** Hata: $aciklama ($kanal)")
+                girisIsaretle(kanonik(kanal))
+            } else {
+                mesajEkle("Sunucu", "** Hata: $aciklama")
+            }
+            kanalModHataSayaci++
+            _kanalModHatasi.value = kanalModHataSayaci to aciklama
+            if (kod == "482" || kod == "472" || kod == "467") {
+                _banListesiYukleniyor.value = false
+            }
             return
         }
         // Sayısal cevaplar (whois vb.) statüde ** ile
@@ -509,30 +1558,75 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 "318" -> mesajEkle("Sunucu", "** /Whois ${kalan.substringBefore(" ")}]")
                 "330", "671", "378", "379", "338", "307", "313", "301" ->
                     mesajEkle("Sunucu", "** ${kalan.substringAfter(" ", kalan)}")
+                "331" -> {
+                    val kanal = kalan.substringBefore(" :").substringAfterLast(" ")
+                    if (kanal.startsWith("#") || kanal.startsWith("&"))
+                        mesajEkle(kanal, "** $kanal kanalının konusu yok")
+                }
                 "332" -> {
                     val kanal = kalan.substringBefore(" :").substringAfterLast(" ")
-                    mesajEkle(kanal, "** Konu: ${kalan.substringAfter(" :")}")
+                    if (kanal.startsWith("#") || kanal.startsWith("&"))
+                        mesajEkle(kanal, "** Konu: ${kalan.substringAfter(" :")}")
                 }
-                "001", "002", "003", "004", "005", "251", "252", "253", "254", "255",
-                "265", "266", "375", "372", "376", "353", "366" ->
+                "333" -> {
+                    // kanal ayarlayan zaman: kanalda bilgi satiri, ham degil
+                    val parca = kalan.split(" ")
+                    if (parca.size >= 2 && (parca[0].startsWith("#") || parca[0].startsWith("&")))
+                        mesajEkle(parca[0], "** Konuyu ${parca[1].substringBefore("!")} ayarladı")
+                }
+                "001" -> {
+                    kayitTamam = true
+                    yenidenBaglanmaDenemesi = 0
                     mesajEkle("Sunucu", "** ${kalan.substringAfter(" :", kalan)}")
+                    notifySorgula()
+                }
+                "002", "003", "004", "005", "251", "252", "253", "254", "255",
+                "265", "266", "375", "372", "376" ->
+                    mesajEkle("Sunucu", "** ${kalan.substringAfter(" :", kalan)}")
+                // 353 yukarida isleniyor; 366 (NAMES sonu) kullaniciya
+                // bilgi vermiyor, Sunucu penceresine dusmesin.
+                "353", "366" -> Unit
                 else -> mesajEkle("Sunucu", "** $kalan")
             }
             return
         }
-        mesajEkle("Sunucu", satir)
+        // Bilinmeyen satir: ham ":nick!user@host KOMUT ..." haliyle
+        // hicbir pencerede gorunmesin; onek atilip duzgun satir olsun.
+        if (satir.startsWith(":")) {
+            val govde = satir.substringAfter(" ", missingDelimiterValue = "")
+            if (govde.isNotBlank()) mesajEkle("Sunucu", "** $govde")
+        } else if (satir.isNotBlank()) {
+            mesajEkle("Sunucu", "** $satir")
+        }
     }
 
     fun nickSifresiGonder(sifre: String) {
+        if (sifre.isNotBlank()) sonNickServSifresi = sifre
         scope.launch(Dispatchers.IO) { hamGonder("PRIVMSG NickServ :IDENTIFY $sifre") }
     }
 
     fun mesajVeyaKomutGonder(pencere: String, girdi: String) {
         val metin = girdi.trim()
-        if (metin.isEmpty()) return
+        // Renk seciliyken gonderim renk koduyla baslar: kod
+        // atilinca bos kaliyorsa hicbir sey gonderilmez; "/join"
+        // gibi komutlar renk koduna ragmen komut olarak calisir.
+        val kodsuzBas = metin.replace(
+            Regex("^([\\u0003](\\d{1,2}(,\\d{1,2})?)?|" +
+                "\\u0004([0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6})?)?|" +
+                "[\\u0002\\u001D\\u001F\\u000F\\u0016\\u0011\\u001E])+"),
+            "").trim()
+        if (kodsuzBas.isEmpty()) return
+        // Kullanici yazdi: away sayaci sifirlanir. Oto-away kaldirilir;
+        // elle konulan away (/away) mesajla kalkmaz, yine /away ile kalkar.
+        sonYazmaZamani = System.currentTimeMillis()
+        if (awayDurumu && !elleAway &&
+            !kodsuzBas.lowercase().startsWith("/away")) {
+            awayDurumu = false
+            scope.launch(Dispatchers.IO) { hamGonder("AWAY") }
+        }
 
-        if (metin.startsWith("/")) {
-            komutIsle(pencere, metin.drop(1))
+        if (kodsuzBas.startsWith("/")) {
+            komutIsle(pencere, kodsuzBas.drop(1))
             return
         }
 
@@ -554,17 +1648,75 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
         scope.launch(Dispatchers.IO) {
             when (komut) {
-                "me", "ame" -> if (arg.isNotBlank() && aktifPencere != "Sunucu") {
+                "me" -> if (arg.isNotBlank() && aktifPencere != "Sunucu") {
                     hamGonder("PRIVMSG $aktifPencere :\u0001ACTION $arg\u0001")
                     mesajEkle(aktifPencere, "* $aktifNick $arg")
+                }
+                // /ame: eylem butun kanallara gider.
+                "ame" -> if (arg.isNotBlank()) {
+                    _pencereler.value
+                        .filter { it.startsWith("#") || it.startsWith("&") }
+                        .forEach { kanal ->
+                            hamGonder("PRIVMSG $kanal :\u0001ACTION $arg\u0001")
+                            mesajEkle(kanal, "* $aktifNick $arg")
+                        }
+                }
+                // /away [mesaj]: away koyar; away iken argumansiz /away
+                // kaldirir. Elle away oto-away ile cakismaz.
+                "away" -> {
+                    if (arg.isBlank() && awayDurumu) {
+                        awayDurumu = false; elleAway = false
+                        hamGonder("AWAY")
+                        mesajEkle(aktifPencere, "** Away kaldırıldı")
+                    } else {
+                        awayDurumu = true; elleAway = true
+                        hamGonder("AWAY :${arg.ifBlank { "Uzaktayım" }}")
+                        mesajEkle(aktifPencere,
+                            "** Away: ${arg.ifBlank { "Uzaktayım" }}")
+                    }
+                    sonYazmaZamani = System.currentTimeMillis()
+                }
+                "help", "yardim", "yardım" -> {
+                    listOf(
+                        "** Komutlar:",
+                        "** /join #kanal - kanala gir",
+                        "** /part [#kanal] - kanaldan çık / pencereyi kapat",
+                        "** /msg nick mesaj - özel mesaj gönder",
+                        "** /msg #kanal mesaj - kanala mesaj gönder",
+                        "** /query nick - özel pencere aç",
+                        "** /nick yeniNick - nick değiştir",
+                        "** /whois nick - kullanıcı bilgisi",
+                        "** /list - kanal listesi",
+                        "** /kick nick [sebep] - kanaldan at",
+                        "** /op nick, /voice nick - yetki ver",
+                        "** /me eylem - aktif pencerede eylem",
+                        "** /ame eylem - bütün kanallarda eylem",
+                        "** /away [mesaj] - away koy, tekrar /away kaldırır",
+                        "** /ignore [nick], /unignore nick - yoksay",
+                        "** /quit [mesaj] - bağlantıyı kapat",
+                        "** /help - bu liste"
+                    ).forEach { mesajEkle(aktifPencere, it) }
+                }
+                // /quit: otomatik yeniden baglanma olmadan cik.
+                "quit", "cik", "çık" -> {
+                    bagliKal = false
+                    hamGonder("QUIT :${arg.ifBlank { "DostyeriRC" }}")
+                    mesajEkle("Sunucu", "** Çıkış yapıldı. Tekrar bağlanmak için uygulamayı yeniden açın.")
+                    scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(300)
+                        baglantiyiKes()
+                    }
                 }
                 "join", "j" -> if (arg.isNotBlank()) kanalaKatil(arg)
                 "part", "close", "kapat" -> pencereKapat(if (arg.isNotBlank()) arg.substringBefore(" ") else aktifPencere)
                 "nick" -> if (arg.isNotBlank()) {
-                    aktifNick = arg
-                    hamGonder("NICK $arg")
+                    aktifNick = arg.substringBefore(" ")
+                    istenenNick = aktifNick
+                    yedekDenendi = false
+                    hamGonder("NICK $aktifNick")
                 }
                 "whois" -> if (arg.isNotBlank()) hamGonder("WHOIS $arg")
+                "list" -> kanalListesiAcVeIste()
                 "kick" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
                     val hedefNick = arg.substringBefore(" ")
                     val sebep = arg.substringAfter(" ", missingDelimiterValue = "Sebep belirtilmedi")
@@ -580,6 +1732,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     val hedef = arg.substringBefore(" ")
                     val mesaj = arg.substringAfter(" ", missingDelimiterValue = "")
                     if (hedef.isNotBlank()) {
+                        // /msg #kanal mesaj: ozel pencere acilmaz,
+                        // mesaj kanala gider ve kanal penceresine duser.
                         pencereEkle(hedef)
                         if (mesaj.isNotBlank()) {
                             hamGonder("PRIVMSG $hedef :$mesaj")
@@ -605,26 +1759,55 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
+    // Hareketler menusunde "Yoksay" / "Yoksaymayi kaldir" etiketi
+    // icin: kullanici su an yoksayiliyor mu?
+    fun yoksayiliyorMu(hamKullanici: String): Boolean =
+        yoksayilanlar.contains(temizNick(hamKullanici).lowercase())
+
     fun kullaniciHareketiGonder(kanal: String, hamKullanici: String, hareket: String) {
-        val temizNick = hamKullanici.trim().removePrefix("~").removePrefix("&")
-            .removePrefix("@").removePrefix("%").removePrefix("+")
+        val temizNick = temizNick(hamKullanici)
         if (temizNick.isBlank()) return
+        val kanalMi = kanal.startsWith("#") || kanal.startsWith("&")
 
         when (hareket) {
             "PV" -> ozelPencereAc(temizNick)
             "Whois" -> scope.launch(Dispatchers.IO) { hamGonder("WHOIS $temizNick") }
-            "Kick" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("KICK $kanal $temizNick :Kick") }
-            "Kick/ban" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) {
+            "Kick" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("KICK $kanal $temizNick :Kick") }
+            "Kick/ban" -> if (kanalMi) scope.launch(Dispatchers.IO) {
                 hamGonder("MODE $kanal +b $temizNick!*@*")
                 hamGonder("KICK $kanal $temizNick :Kick/ban")
             }
+            // Sadece ban: kick olmadan yasakla.
+            "Ban" -> if (kanalMi) scope.launch(Dispatchers.IO) {
+                hamGonder("MODE $kanal +b $temizNick!*@*")
+            }
             "Ping" -> scope.launch(Dispatchers.IO) { hamGonder("PING $temizNick") }
-            "Op ver (+o)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +o $temizNick") }
-            "Halfop ver (+h)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +h $temizNick") }
-            "Voice ver (+v)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +v $temizNick") }
-            "Op al (-o)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -o $temizNick") }
-            "Halfop al (-h)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -h $temizNick") }
-            "Voice al (-v)" -> if (kanal.startsWith("#")) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -v $temizNick") }
+            // Kullaniciyi aktif kanala davet et.
+            "Davet et" -> if (kanalMi) scope.launch(Dispatchers.IO) {
+                hamGonder("INVITE $temizNick $kanal")
+                mesajEkle(kanal, "** $temizNick $kanal kanalına davet edildi")
+            }
+            // Yoksay / yoksaymayi kaldir: /ignore ile ayni liste.
+            "Yoksay", "Yoksaymayı kaldır" -> {
+                if (yoksayilanlar.contains(temizNick.lowercase())) {
+                    yoksayilanlar.remove(temizNick.lowercase())
+                    mesajEkle(kanal, "** $temizNick artık yoksayılmıyor")
+                } else {
+                    yoksayilanlar.add(temizNick.lowercase())
+                    mesajEkle(kanal, "** $temizNick yoksayılıyor")
+                }
+            }
+            "Op ver (+o)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +o $temizNick") }
+            // UnrealIRCd: & admin = +a, ~ kurucu (owner) = +q.
+            "Admin ver (+a)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +a $temizNick") }
+            "Kurucu ver (+q)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +q $temizNick") }
+            "Halfop ver (+h)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +h $temizNick") }
+            "Voice ver (+v)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal +v $temizNick") }
+            "Op al (-o)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -o $temizNick") }
+            "Admin al (-a)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -a $temizNick") }
+            "Kurucu al (-q)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -q $temizNick") }
+            "Halfop al (-h)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -h $temizNick") }
+            "Voice al (-v)" -> if (kanalMi) scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal -v $temizNick") }
         }
     }
 
@@ -637,7 +1820,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 w.flush()
             }
         } catch (e: Exception) {
-            mesajEkle("Sunucu", "*** Gönderim hatası: ${e.localizedMessage ?: e.message}")
+            mesajEkle("Sunucu", "*** Mesaj gönderilemedi, bağlantı kopmuş olabilir.")
             try { socket?.close() } catch (_: Exception) { }
         }
     }
@@ -652,6 +1835,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     fun baglantiyiKes(yenidenBaglan: Boolean = true) {
         if (!yenidenBaglan) { /* iç kullanım */ } else bagliKal = false
+        // Nesli ilerlet: kapanan soketin okuma dongusu finally'de
+        // durumu/yeniden baglanmayi tetiklemesin.
+        baglantiNesli++
+        pingJob?.cancel()
+        pingJob = null
         okumaJob?.cancel()
         okumaJob = null
         try {
@@ -661,6 +1849,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
         writer = null
         socket = null
+        bagliMi = false
+        _baglantiDurumu.value = "Bağlı değil (${DostYeriVarsayilan.SUNUCU_ADI})"
     }
 
     private fun kanonik(pencere: String): String =
@@ -689,8 +1879,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         }
     }
 
-    private fun mesajEkle(pencereHam: String, satir: String) {
+    private fun mesajEkle(pencereHam: String, satirHam: String) {
         val pencere = kanonik(pencereHam)
+        val satir = hassasBilgileriMaskele(satirHam)
         val saat = SimpleDateFormat("HH:mm", Locale("tr")).format(Date())
         val damgali = "[$saat] $satir"
         pencereEkle(pencere)
@@ -698,13 +1889,21 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         if (mevcut.isEmpty() && logAcikMi(pencere)) {
             val eski = kayitlar?.getString(pencere, null)
             if (!eski.isNullOrBlank()) mevcut = eski.lines()
+                .map { hassasBilgileriMaskele(it) }
         }
         val yeni = (mevcut + damgali).takeLast(400)
         _pencereMesajlari.value = _pencereMesajlari.value + (pencere to yeni)
+        if (!logAcikMi(pencere)) {
+            // Log kapaliyken gelen satir, anahtar tekrar
+            // acilinca da loga yazilmasin.
+            logDisiIsaretle(pencere, damgali)
+        }
         val simdiKayit = System.currentTimeMillis()
         if (logAcikMi(pencere) && simdiKayit - (sonKayitZamani[pencere] ?: 0L) > 5000) {
             sonKayitZamani[pencere] = simdiKayit
-            kayitlar?.edit()?.putString(pencere, yeni.takeLast(200).joinToString("\n"))?.apply()
+            kayitlar?.edit()?.putString(pencere,
+                logaYazilacaklar(pencere, yeni).takeLast(200)
+                    .joinToString("\n"))?.apply()
         }
     }
 
@@ -715,7 +1914,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 it.removePrefix("~").removePrefix("&").removePrefix("@").removePrefix("%").removePrefix("+")
                     .equals(nick, ignoreCase = true)
             }
-            _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to kullanicilariSirala(mevcut + nick))
+            kullanicilariGuncelle(_kanalKullanicilari.value + (kanal to kullanicilariSirala(mevcut + nick)))
         }
     }
 
@@ -726,7 +1925,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 it.removePrefix("~").removePrefix("&").removePrefix("@").removePrefix("%").removePrefix("+")
                     .equals(nick, ignoreCase = true)
             }
-            _kanalKullanicilari.value = _kanalKullanicilari.value + (kanal to kalan)
+            kullanicilariGuncelle(_kanalKullanicilari.value + (kanal to kalan))
         }
     }
 }
