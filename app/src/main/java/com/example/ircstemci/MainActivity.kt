@@ -579,6 +579,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var ayarlarAcik by remember { mutableStateOf(false) }
     var ayarKategori by remember { mutableStateOf("secim") }
     var temaRengi by remember { mutableStateOf(Color(prefs.getLong("temaRengi", 0xFF1479A8))) }
+    // Sohbet/ozel mesaj arka plani ve kullanici listesi arka plani
+    // (Görünüm > Renk teması altından seçilir, kalıcı).
+    var sohbetArkaRengi by remember { mutableStateOf(Color(prefs.getLong("sohbetArkaRengi", 0xFFFFFFFF))) }
+    var kullaniciArkaRengi by remember { mutableStateOf(Color(prefs.getLong("kullaniciArkaRengi", 0xFFF5F5F5))) }
     var kilitSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")) }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
@@ -686,7 +690,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 baglanti.inputStream.use { sinirliOku(it, 16_384) }
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 13) {
+            if (surum > 14) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -2344,12 +2348,65 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(vertical = 8.dp)) {
                         listOf(0xFF1479A8L, 0xFF2E7D32L, 0xFF6A1B9AL, 0xFFC62828L,
-                            0xFFEF6C00L, 0xFF00838FL, 0xFF283593L, 0xFF4E342EL).forEach { kod ->
-                            Box(modifier = Modifier.size(36.dp).background(Color(kod))
+                            0xFFEF6C00L, 0xFF00838FL, 0xFF283593L, 0xFF4E342EL,
+                            0xFF000000L).forEach { kod ->
+                            Box(modifier = Modifier.size(32.dp).background(Color(kod))
+                                .border(if (temaRengi == Color(kod)) 3.dp else 1.dp,
+                                    if (temaRengi == Color(kod)) Color(0xFFFF4081) else Color.Gray)
                                 .clickable {
                                     temaRengi = Color(kod)
                                     prefs.edit().putLong("temaRengi", kod).apply()
                                 })
+                        }
+                    }
+                }
+                item { Text("Sohbet arka planı", fontSize = (yaziBoyutu + 4).sp,
+                    color = if (geceModu) Color.White else Color.Black,
+                    modifier = Modifier.padding(vertical = 8.dp)) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 8.dp)) {
+                        listOf(0xFFFFFFFFL, 0xFFF5F5F5L, 0xFFE0E0E0L, 0xFFBDBDBDL,
+                            0xFF9E9E9EL, 0xFF616161L, 0xFF424242L, 0xFF000000L,
+                            0xFFFFF3E0L, 0xFFE3F2FDL, 0xFFE8F5E9L, 0xFFFCE4ECL,
+                            0xFFEDE7F6L, 0xFFFFF8E1L, 0xFF10222EL, 0xFF1A237EL)
+                            .chunked(8).forEach { sira ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                sira.forEach { kod ->
+                                    Box(modifier = Modifier.size(36.dp).background(Color(kod))
+                                        .border(if (sohbetArkaRengi == Color(kod)) 3.dp else 1.dp,
+                                            if (sohbetArkaRengi == Color(kod)) Color(0xFFFF4081) else Color.Gray)
+                                        .clickable {
+                                            sohbetArkaRengi = Color(kod)
+                                            prefs.edit().putLong("sohbetArkaRengi", kod).apply()
+                                        })
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Text("Kullanıcı listesi arka planı", fontSize = (yaziBoyutu + 4).sp,
+                    color = if (geceModu) Color.White else Color.Black,
+                    modifier = Modifier.padding(vertical = 8.dp)) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 8.dp)) {
+                        listOf(0xFFFFFFFFL, 0xFFF5F5F5L, 0xFFE0E0E0L, 0xFFBDBDBDL,
+                            0xFF9E9E9EL, 0xFF616161L, 0xFF424242L, 0xFF000000L,
+                            0xFFFFF3E0L, 0xFFE3F2FDL, 0xFFE8F5E9L, 0xFFFCE4ECL,
+                            0xFFEDE7F6L, 0xFFFFF8E1L, 0xFF10222EL, 0xFF1A237EL)
+                            .chunked(8).forEach { sira ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                sira.forEach { kod ->
+                                    Box(modifier = Modifier.size(36.dp).background(Color(kod))
+                                        .border(if (kullaniciArkaRengi == Color(kod)) 3.dp else 1.dp,
+                                            if (kullaniciArkaRengi == Color(kod)) Color(0xFFFF4081) else Color.Gray)
+                                        .clickable {
+                                            kullaniciArkaRengi = Color(kod)
+                                            prefs.edit().putLong("kullaniciArkaRengi", kod).apply()
+                                        })
+                                }
+                            }
                         }
                     }
                 }
@@ -2679,6 +2736,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 sekmeDurumu.animateScrollToItem(sira, ortaKayma)
             }
         }
+            // Secilen arka planlar (gece modu kendi koyu zeminini korur);
+            // koyu zemin secilirse yazi rengi de aciga doner.
+            val sohbetZemin = if (geceModu) Color.Black else sohbetArkaRengi
+            val sohbetKoyu = geceModu ||
+                (0.299f * sohbetArkaRengi.red + 0.587f * sohbetArkaRengi.green +
+                    0.114f * sohbetArkaRengi.blue) < 0.5f
+            val kullaniciZemin = if (geceModu) Color(0xFF1A1A1A) else kullaniciArkaRengi
+            val kullaniciKoyu = geceModu ||
+                (0.299f * kullaniciArkaRengi.red + 0.587f * kullaniciArkaRengi.green +
+                    0.114f * kullaniciArkaRengi.blue) < 0.5f
         LazyRow(state = sekmeDurumu, modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)) {
             items(pencereler, key = { it }) { pencere ->
                 Column(
@@ -2857,16 +2924,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 if (komsu != null && mesajAlaniGenisligi > 0) {
                     Box(modifier = Modifier.fillMaxSize()
                         .offset { IntOffset((kayma + if (kayma < 0) mesajAlaniGenisligi else -mesajAlaniGenisligi).toInt(), 0) }
-                        .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5))
+                        .background(sohbetZemin)
                         .padding(horizontal = 8.dp)) {
                         Text(komsu, fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 3).sp,
-                            color = if (geceModu) Color.White else Color.Black,
+                            color = if (sohbetKoyu) Color.White else Color.Black,
                             modifier = Modifier.align(Alignment.TopStart).padding(vertical = 4.dp))
                         Column(modifier = Modifier.align(Alignment.BottomStart)
                             .padding(bottom = 4.dp)) {
                             pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu), tacNickleri(komsu), kalkanNickleri(komsu)), fontSize = yaziBoyutu.sp,
-                                    color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), sohbetKoyu, djNickleri(komsu), tacNickleri(komsu), kalkanNickleri(komsu)), fontSize = yaziBoyutu.sp,
+                                    color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                             }
                         }
@@ -2874,7 +2941,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             Box(modifier = Modifier.fillMaxSize()
                 .offset { IntOffset(kayma.toInt(), 0) }
-                .background(if (geceModu) Color.Black else Color.White)) {
+                .background(sohbetZemin)) {
             // Silik celenkli Seth filigrani SADECE Seth ozel penceresinde;
             // kanallarda ve diger ozel pencerelerde asla gorunmez.
             // Kalp susleri yok: yazinin etrafinda defne celengi cizilir.
@@ -2946,7 +3013,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler, aktifTacNickler, aktifKalkanNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, sohbetKoyu, aktifDjNickler, aktifTacNickler, aktifKalkanNickler), fontSize = yaziBoyutu.sp, color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -2980,7 +3047,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
                 LazyColumn(
                     modifier = Modifier.width(kullaniciGenislik.dp).fillMaxHeight()
-                        .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5)).padding(6.dp)
+                        .background(kullaniciZemin).padding(6.dp)
                 ) {
                     items(aktifKullanicilar) { uye ->
                         // Seth: kirmizi, egik/cursive, kalin (prefix korunur)
@@ -3012,7 +3079,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             if (uyeTac) append("👑")
                             if (uyeSm) {
                                 withStyle(SpanStyle(
-                                    color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
+                                    color = if (kullaniciKoyu) Color(0xFFFFD54F) else Color(0xFFD4A017),
                                     fontWeight = FontWeight.Bold)) { append("[SM]") }
                             }
                             if (uyeDj) {
@@ -3032,11 +3099,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 radyoOpMu(uye))
                                 FontWeight.ExtraBold else FontWeight.Normal,
                             color = when {
-                                sethUye -> if (geceModu) Color(0xFFFF8A80) else Color(0xFFB71C1C)
-                                radyoOpMu(uye) -> if (geceModu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
-                                halfopMu(uye) -> if (geceModu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
-                                '+' in onEkler(uye) -> if (geceModu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
-                                else -> if (geceModu) Color.White else Color.Black
+                                sethUye -> if (kullaniciKoyu) Color(0xFFFF8A80) else Color(0xFFB71C1C)
+                                radyoOpMu(uye) -> if (kullaniciKoyu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
+                                halfopMu(uye) -> if (kullaniciKoyu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
+                                '+' in onEkler(uye) -> if (kullaniciKoyu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
+                                else -> if (kullaniciKoyu) Color.White else Color.Black
                             },
                             modifier = Modifier.fillMaxWidth()
                                 .clickable { seciliKullanici = uye }
