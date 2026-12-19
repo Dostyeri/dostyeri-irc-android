@@ -2472,21 +2472,24 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 }
                 item { AyarBaslik("Log ayarları") }
+                // Anahtari kapatmak eski loglari silmez; sadece yeni
+                // kayit durur. Kapatmadan once bellekteki son satirlar
+                // kayda tazelenir. Silme sadece Loglar ekranindan,
+                // onayli Sil ile olur.
                 item { AyarAnahtar("Kanal logları", kanalLoglari, geceModu) {
+                    if (!it) client.loglariTazele()
                     kanalLoglari = it
                     prefs.edit().putBoolean("kanalLoglari", it).apply()
-                    // Kapatilinca eski kanal loglari silinir.
-                    if (!it) client.logTurunuSil("kanal")
                 } }
                 item { AyarAnahtar("Özel mesaj logları", ozelLoglari, geceModu) {
+                    if (!it) client.loglariTazele()
                     ozelLoglari = it
                     prefs.edit().putBoolean("ozelLoglari", it).apply()
-                    if (!it) client.logTurunuSil("ozel")
                 } }
                 item { AyarAnahtar("Sunucu logları", sunucuLoglari, geceModu) {
+                    if (!it) client.loglariTazele()
                     sunucuLoglari = it
                     prefs.edit().putBoolean("sunucuLoglari", it).apply()
-                    if (!it) client.logTurunuSil("sunucu")
                 } }
                 item {
                     TextButton(onClick = {
