@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Sabit imza: GitHub Actions, Ali'nin olusturdugu anahtari
+// ortam degiskenleriyle verir. Degiskenler yoksa (yerel
+// derleme) debug imzasi kullanilir, derleme kirilmaz.
+val keystoreDosyasi = System.getenv("KEYSTORE_FILE")
+val keystoreSifresi = System.getenv("KEYSTORE_PASSWORD")
+val anahtarAdi = System.getenv("KEY_ALIAS") ?: "dostyeri"
+val anahtarSifresi = System.getenv("KEY_PASSWORD") ?: keystoreSifresi
+val sabitImzaVar = !keystoreDosyasi.isNullOrBlank() &&
+    !keystoreSifresi.isNullOrBlank() &&
+    !anahtarSifresi.isNullOrBlank() &&
+    file(keystoreDosyasi ?: "").exists()
+
 android {
     namespace = "com.example.ircstemci"
     compileSdk = 34
@@ -15,6 +27,17 @@ android {
         versionName = "2.2"
     }
 
+    signingConfigs {
+        if (sabitImzaVar) {
+            create("release") {
+                storeFile = file(keystoreDosyasi!!)
+                storePassword = keystoreSifresi
+                keyAlias = anahtarAdi
+                keyPassword = anahtarSifresi
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -23,13 +46,18 @@ android {
         }
         release {
             // Dagitilan APK debuggable olmasin: USB erisimi olan
-            // biri uygulama verisini okuyamasin. Imza debug
-            // anahtariyla atilir; boylece mevcut kurulumlarin
-            // ustune kurulabilir (ayni imza), minify kapali kalir.
+            // biri uygulama verisini okuyamasin. Imza, ortam
+            // degiskenleri varsa sabit anahtarla atilir; boylece
+            // her surum ayni imzayi tasir ve ustune kurulabilir.
+            // Degiskenler yoksa debug imzasi, minify kapali kalir.
             isDebuggable = false
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (sabitImzaVar) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
