@@ -12,12 +12,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.os.PowerManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
@@ -28,8 +28,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +41,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -85,7 +85,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
@@ -105,12 +108,55 @@ import com.example.ircstemci.irc.DostYeriVarsayilan
 import com.example.ircstemci.irc.IrcClient
 
 private val Mavi = Color(0xFF1479A8)
-private object RadyoTutucu { var player: MediaPlayer? = null; var caliyor = false }
+
+// Ag cevabi sinirli okunur: bozuk/kotu niyetli cevap bellegi
+// dolduramaz. Guncelleme kontrolu ve radyo listesi bunu kullanir.
+private fun sinirliOku(girdi: java.io.InputStream, enCokBayt: Int): String {
+    val tampon = java.io.ByteArrayOutputStream()
+    val parca = ByteArray(4096)
+    while (tampon.size() < enCokBayt) {
+        val okunan = girdi.read(parca, 0,
+            minOf(parca.size, enCokBayt - tampon.size()))
+        if (okunan <= 0) break
+        tampon.write(parca, 0, okunan)
+    }
+    return String(tampon.toByteArray(), Charsets.UTF_8)
+}
+private object RadyoTutucu {
+    var player: MediaPlayer? = null
+    var caliyor = false
+    var yukleniyor = false
+    var nesil = 0
+}
 private val Pembe = Color(0xFFE91E63)
+// Ayar yazilari da yazi boyutu ayarini takip etsin diye (varsayilan 13).
+private val YerelYaziBoyutu = androidx.compose.runtime.compositionLocalOf { 13 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        // Bildirime dokununca acilacak pencere (kanal/ozel nick).
+        // onCreate (uygulama kapaliydi) ve onNewIntent (uygulama
+        // acikti, singleTask) buraya yazar; arayuz dinleyip o
+        // pencereyi aktif yapar.
+        val acilacakPencere =
+            kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+        const val EK_PENCERE = "acilacakPencere"
+    }
+
+    private fun bildirimPenceresiniAl(intent: Intent?) {
+        intent?.getStringExtra(EK_PENCERE)?.takeIf { it.isNotBlank() }
+            ?.let { acilacakPencere.value = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        bildirimPenceresiniAl(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bildirimPenceresiniAl(intent)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
@@ -157,7 +203,14 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
                 i++
                 var sayi = ""
                 while (i < ham.length && sayi.length < 2 && ham[i].isDigit()) { sayi += ham[i]; i++ }
-                if (sayi.isEmpty()) { on = null; arka = null }
+                if (sayi.isEmpty() && i < ham.length && ham[i] == ',' &&
+                    i + 1 < ham.length && ham[i + 1].isDigit()) {
+                    // Sadece zemin: \u0003,11 (rakamlar metne karismasin)
+                    i++
+                    var arkaSayi = ""
+                    while (i < ham.length && arkaSayi.length < 2 && ham[i].isDigit()) { arkaSayi += ham[i]; i++ }
+                    arka = mircRengi(arkaSayi.toInt())
+                } else if (sayi.isEmpty()) { on = null; arka = null }
                 else {
                     on = mircRengi(sayi.toInt())
                     if (i < ham.length && ham[i] == ',' && i + 1 < ham.length && ham[i + 1].isDigit()) {
@@ -168,14 +221,44 @@ fun renkliMetin(ham: String): AnnotatedString = buildAnnotatedString {
                     }
                 }
             }
+            '\u0004' -> {
+                // Hex renk kodu: \u0004RRGGBB veya \u0004RRGGBB,RRGGBB.
+                // Islenmezse hex rakamlari metinde sayi gibi gorunur.
+                i++
+                fun hexRenk(): Color? {
+                    if (i + 6 > ham.length) return null
+                    val hex = ham.substring(i, i + 6)
+                    if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+                    i += 6
+                    return Color(0xFF000000 or hex.toLong(16))
+                }
+                val onHex = hexRenk()
+                if (onHex == null && i < ham.length && ham[i] == ',') {
+                    // Sadece zemin: \u0004,RRGGBB
+                    val virgul = i
+                    i++
+                    val arkaHex = hexRenk()
+                    if (arkaHex != null) arka = arkaHex
+                    else { i = virgul; on = null; arka = null }
+                } else if (onHex == null) { on = null; arka = null }
+                else {
+                    on = onHex
+                    if (i < ham.length && ham[i] == ',') {
+                        val virgul = i
+                        i++
+                        val arkaHex = hexRenk()
+                        if (arkaHex != null) arka = arkaHex else i = virgul
+                    }
+                }
+            }
             '\u0002' -> { kalin = !kalin; i++ }
             '\u001D' -> { italik = !italik; i++ }
             '\u001F' -> { altiCizili = !altiCizili; i++ }
             '\u000F' -> { on = null; arka = null; kalin = false; italik = false; altiCizili = false; i++ }
-            '\u0016' -> i++
+            '\u0016', '\u0011', '\u001E' -> i++
             else -> {
                 var j = i
-                while (j < ham.length && ham[j] !in "\u0003\u0002\u001D\u001F\u000F\u0016") j++
+                while (j < ham.length && ham[j] !in "\u0003\u0004\u0002\u001D\u001F\u000F\u0016\u0011\u001E") j++
                 withStyle(stil()) { append(ham.substring(i, j)) }
                 i = j
             }
@@ -192,20 +275,29 @@ private val nickRenkleri = listOf(
 // [saat] gri, (nick) nicke özel renk, ** sistem mesajı mavi/yeşil.
 // gmNickler: aktif kanalda halfop (%) olanlarin kucuk harfli nickleri;
 // onlarin mesajlarinda nickten sonra sari [SM] etiketi cikar.
+// djNickler: #Radyo kanalinda op (@ ve ustu) olanlar; kulaklik 🎧
+// eki her yerde (tum kanal/ozel mesajlarinda) cikar.
 fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
-               gmNickler: Set<String> = emptySet(), geceModu: Boolean = false): AnnotatedString {
+               gmNickler: Set<String> = emptySet(), geceModu: Boolean = false,
+               djNickler: Set<String> = emptySet()): AnnotatedString {
     val saatSonu = if (satir.startsWith("[") && satir.length > 7) 7 else 0
     val govde = satir.substring(saatSonu).trimStart()
-    val vurgula = kendiNick.isNotBlank() && govde.contains(kendiNick, ignoreCase = true) &&
-        !govde.startsWith("($kendiNick)") && !govde.startsWith("**")
-    return buildAnnotatedString {
-        if (vurgula) {
-            withStyle(SpanStyle(background = Color(0xFFFFF59D), color = Color(0xFFB71C1C),
-                fontWeight = FontWeight.Bold)) {
-                append(satir)
-            }
-            return@buildAnnotatedString
-        }
+    // Vurgu sadece nick kelime olarak gecince (baska kelimenin parcasiysa degil).
+    // Kendi mesajimiz (buyuk/kucuk harf farkli olsa da) ve ** sistem
+    // satirlari ("** X, #kanal kanalinda takma adinizi soyledi" dahil)
+    // vurgulanmaz; o uyari satiri asagida normal sistem rengiyle cizilir.
+    val vurgula = kendiNick.isNotBlank() &&
+        Regex("(?i)(?<![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])" +
+            Regex.escape(kendiNick) + "(?![\\p{L}\\p{N}_\\-\\[\\]\\\\`^{|}])")
+            .containsMatchIn(renkliMetin(govde).text) &&
+        !govde.startsWith("($kendiNick)", ignoreCase = true) &&
+        !govde.startsWith("* $kendiNick ", ignoreCase = true) &&
+        !govde.startsWith("**")
+    // Once satir her zamanki gibi cizilir: saat, (nick) rengi,
+    // [SM]/🎧 eki ve mesajin kendi mIRC renkleri (renkliMetin
+    // kodlari isler, rakamlar metne karismaz). Mention ise sonra
+    // bunun ustune sadece sari zemin bindirilir.
+    val normal = buildAnnotatedString {
         if (saatGoster && saatSonu > 0) {
             withStyle(SpanStyle(color = Color(0xFF757575))) { append(satir.substring(0, saatSonu) + " ") }
         }
@@ -234,6 +326,11 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
                         color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
                         fontWeight = FontWeight.Bold)) { append("[SM] ") }
                 }
+                if (nick.lowercase() in djNickler) {
+                    withStyle(SpanStyle(
+                        color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
+                        fontWeight = FontWeight.Bold)) { append("🎧 ") }
+                }
                 append(renkliMetin(govde.substring(govde.indexOf(") ") + 2)))
             }
             govde.startsWith("-") && govde.contains("- ") -> {
@@ -244,18 +341,74 @@ fun mesajMetni(satir: String, saatGoster: Boolean, kendiNick: String = "",
             else -> append(renkliMetin(govde))
         }
     }
+    if (!vurgula || normal.length == 0) return normal
+    // Mention vurgusu: acik sari zemin (gece modunda da ayni; koyu
+    // yazi ustunde okunakli) tum satira bindirilir. Mesajin kendi
+    // yazi rengi varsa o gorunur; sadece sari zeminde kaybolacak
+    // acik renkler (beyaz/sari/acik yesil/camgobegi vb.) ayni
+    // tonun koyusuna cevrilir. Mesajin kendi zemin rengi vurgu
+    // zeminine birakilir, renksiz kisimlar koyu kirmizi kalin olur.
+    val zemin = Color(0xFFFFF59D)
+    val varsayilanYazi = Color(0xFFB71C1C)
+    fun okunakli(renk: Color): Color {
+        if (renk == Color.Unspecified) return renk
+        if (renk == Color.Transparent) return varsayilanYazi
+        val parlaklik = 0.2126f * renk.red + 0.7152f * renk.green + 0.0722f * renk.blue
+        if (parlaklik <= 0.45f) return renk
+        val oran = 0.42f / parlaklik
+        return Color(renk.red * oran, renk.green * oran, renk.blue * oran, renk.alpha)
+    }
+    val stiller = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+    stiller += AnnotatedString.Range(
+        SpanStyle(color = varsayilanYazi, fontWeight = FontWeight.Bold),
+        0, normal.length)
+    normal.spanStyles.forEach { aralik ->
+        stiller += AnnotatedString.Range(
+            aralik.item.copy(
+                color = okunakli(aralik.item.color),
+                background = Color.Unspecified),
+            aralik.start, aralik.end)
+    }
+    stiller += AnnotatedString.Range(
+        SpanStyle(background = zemin), 0, normal.length)
+    return AnnotatedString(normal.text, stiller, normal.paragraphStyles)
 }
 
 @Composable
 fun AyarBaslik(metin: String) {
-    Text(metin, color = Pembe, fontWeight = FontWeight.Bold, fontSize = 17.sp,
+    Text(metin, color = Pembe, fontWeight = FontWeight.Bold,
+        fontSize = (YerelYaziBoyutu.current + 4).sp,
         modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
 }
 
 @Composable
-fun AyarAlan(etiket: String, deger: String, gece: Boolean = false, degisti: (String) -> Unit) {
+fun AyarAlan(etiket: String, deger: String, gece: Boolean = false,
+             sifre: Boolean = false, cokSatirli: Boolean = false,
+             degisti: (String) -> Unit) {
+    // Sifre alanlari varsayilan maskeli; goz simgesiyle gecici
+    // gosterilebilir. Ozel komutlar gibi cok satirli alanlar tek
+    // satira sikistirilmaz.
+    var sifreGorunur by remember { mutableStateOf(false) }
     OutlinedTextField(value = deger, onValueChange = degisti,
-        label = { Text(etiket, color = if (gece) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(
+            fontSize = (YerelYaziBoyutu.current + 3).sp),
+        label = { Text(etiket, fontSize = (YerelYaziBoyutu.current + 3).sp,
+            color = if (gece) Color(0xFFB0B0B0) else Color.Gray) },
+        singleLine = !cokSatirli,
+        minLines = if (cokSatirli) 4 else 1,
+        maxLines = if (cokSatirli) 8 else 1,
+        visualTransformation = if (sifre && !sifreGorunur)
+            PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (sifre) KeyboardType.Password else KeyboardType.Text),
+        trailingIcon = if (sifre) {
+            {
+                Text(if (sifreGorunur) "🙈" else "👁",
+                    fontSize = (YerelYaziBoyutu.current + 5).sp,
+                    modifier = Modifier.clickable { sifreGorunur = !sifreGorunur }
+                        .padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+        } else null,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = if (gece) Color.White else Color.Black,
             unfocusedTextColor = if (gece) Color.White else Color.Black,
@@ -269,10 +422,25 @@ fun AyarAlan(etiket: String, deger: String, gece: Boolean = false, degisti: (Str
 fun AyarAnahtar(etiket: String, deger: Boolean, gece: Boolean = false, degisti: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Text(etiket, modifier = Modifier.weight(1f), fontSize = 17.sp, color = if (gece) Color.White else Color.Black)
+        Text(etiket, modifier = Modifier.weight(1f),
+            fontSize = (YerelYaziBoyutu.current + 4).sp,
+            color = if (gece) Color.White else Color.Black)
         Switch(checked = deger, onCheckedChange = degisti)
     }
 }
+
+// Diyalog icindeki metin alanlari gece modunda da okunakli olsun.
+@Composable
+fun diyalogAlanRenkleri(gece: Boolean) = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = if (gece) Color.White else Color.Black,
+    unfocusedTextColor = if (gece) Color.White else Color.Black,
+    cursorColor = if (gece) Color.White else Color.Black,
+    focusedContainerColor = if (gece) Color(0xFF222222) else Color.White,
+    unfocusedContainerColor = if (gece) Color(0xFF222222) else Color.White,
+    focusedPlaceholderColor = Color.Gray,
+    unfocusedPlaceholderColor = Color.Gray,
+    focusedLabelColor = if (gece) Color(0xFFB0B0B0) else Color.Gray,
+    unfocusedLabelColor = if (gece) Color(0xFFB0B0B0) else Color.Gray)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -290,27 +458,36 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     fun ikonNotYeriYap(notYeri: Boolean) {
         try {
             val pm = context.packageManager
-            pm.setComponentEnabledSetting(
-                ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
-                if (notYeri) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            val acilacak = ComponentName(context,
+                if (notYeri) "com.example.ircstemci.GeceSimgesi"
+                else "com.example.ircstemci.GunduzSimgesi")
+            val kapatilacak = ComponentName(context,
+                if (notYeri) "com.example.ircstemci.GunduzSimgesi"
+                else "com.example.ircstemci.GeceSimgesi")
+            // Once yeni simge acilir, sonra eski kapatilir: gecis
+            // yarida kesilse bile en az bir simge kalir, uygulama
+            // baslaticidan kaybolmaz.
+            pm.setComponentEnabledSetting(acilacak,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP)
-            pm.setComponentEnabledSetting(
-                ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
-                if (notYeri) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            pm.setComponentEnabledSetting(kapatilacak,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP)
         } catch (_: Exception) { }
     }
 
     val durum by client.baglantiDurumu.collectAsState()
+    val baglantiIstegi by client.baglantiIstegi.collectAsState()
     val ping by client.pingMs.collectAsState()
     val pencereler by client.pencereler.collectAsState()
     val pencereMesajlari by client.pencereMesajlari.collectAsState()
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
+    val ekSirasi by client.ekSirasi.collectAsState()
     val okunmamis by client.okunmamis.collectAsState()
     val vurgulu by client.vurgulu.collectAsState()
     val girisler by client.girisler.collectAsState()
+    // Mention vurgusu ayar nickine degil gecerli nicke bakar.
+    val gecerliNick by client.gecerliNickAkisi.collectAsState()
 
     var girisEkrani by remember { mutableStateOf(!client.bagliMi) }
     val prefs = remember { context.getSharedPreferences("ayarlar", Context.MODE_PRIVATE) }
@@ -321,19 +498,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var nickServSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("nickServSifre", "")!!)) }
     var operSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("operSifre", "")!!)) }
     var radyoCaliyor by remember { mutableStateOf(RadyoTutucu.caliyor) }
-    var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var radyoSes by remember { mutableStateOf(0.7f) }
-    var ozelKomutlar by remember { mutableStateOf(prefs.getString("komutlar", "")!!) }
+    var radyoYukleniyor by remember { mutableStateOf(RadyoTutucu.yukleniyor) }
+    var radyoPlayer by remember { mutableStateOf<MediaPlayer?>(RadyoTutucu.player) }
+    var radyoSes by remember {
+        mutableStateOf(prefs.getFloat("radyoSes", 0.7f).coerceIn(0f, 1f))
+    }
+    // Ozel komutlar sifreli saklanir (icinde IDENTIFY/OPER olabilir);
+    // eski duz metin kayit ilk kayitta sifreliye cevrilir.
+    var ozelKomutlar by remember { mutableStateOf(Guvenlik.coz(prefs.getString("komutlar", "")!!)) }
     var otoKanallar by remember { mutableStateOf(prefs.getString("kanallar", "#Sohbet")!!) }
     var sslKullan by remember { mutableStateOf(prefs.getBoolean("ssl", false)) }
-    var titresim by remember { mutableStateOf(true) }
+    var titresim by remember { mutableStateOf(prefs.getBoolean("titresim", true)) }
     var bildirimlerAcik by remember { mutableStateOf(prefs.getBoolean("bildirimler", true)) }
-    var girisCikisGoster by remember { mutableStateOf(true) }
+    var girisCikisGoster by remember { mutableStateOf(prefs.getBoolean("girisCikisGoster", true)) }
     var aktifPencere by remember { mutableStateOf("Sunucu") }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
+    // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
+    var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
     var menuAcik by remember { mutableStateOf(false) }
-    var kullanicilarAcik by remember { mutableStateOf(false) }
+    var kullanicilarAcik by remember { mutableStateOf(prefs.getBoolean("kullanicilarAcik", false)) }
     var kullaniciGenislik by remember { mutableStateOf(prefs.getInt("kullaniciGenislik", 170)) }
     // Klavye acilinca kullanici listesi gecici gizlenir, kapaninca eski
     // genisligiyle geri gelir. kullanicilarAcik tercihi degismez; kullanici
@@ -354,14 +538,72 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var kilitSifre by remember { mutableStateOf(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")) }
     var kilitAcik by remember { mutableStateOf(prefs.getBoolean("kilitAcik", false)) }
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
+    var yedekNick by remember { mutableStateOf(prefs.getString("yedekNick", "")!!) }
+    var otoAwayAcik by remember { mutableStateOf(prefs.getBoolean("otoAway", true)) }
+    var otoAwayDakika by remember { mutableStateOf(prefs.getInt("otoAwayDakika", 10)) }
+    var nickGeriAlAcik by remember { mutableStateOf(prefs.getBoolean("nickGeriAl", true)) }
+    var notifyNickler by remember { mutableStateOf(prefs.getString("notifyNickler", "")!!) }
+    var kickGeriGirAcik by remember { mutableStateOf(prefs.getBoolean("kickGeriGir", true)) }
+    var kanalAyarlariAcik by remember { mutableStateOf(false) }
+    var banListesiAcik by remember { mutableStateOf(false) }
+    var banKaldirOnay by remember { mutableStateOf<String?>(null) }
+    var modSifre by remember { mutableStateOf("") }
+    var modLimit by remember { mutableStateOf("") }
+    // Hazir mesajlar: ilk acilista varsayilanlar, sonra kullanicinin
+    // listesi (satir satir kalici). Hepsini silerse bos liste kalir.
+    var hazirMesajlar by remember { mutableStateOf(
+        if (prefs.contains("hazirMesajlar"))
+            prefs.getString("hazirMesajlar", "")!!.lines()
+                .map { it.trim() }.filter { it.isNotBlank() }
+        else listOf(
+            "Günaydın herkese, güzel bir gün olsun!",
+            "İyi akşamlar herkese!",
+            "İyi geceler, keyifli sohbetler!",
+            "Hoş geldin, sefalar getirdin :)",
+            "Merhabalar, aranıza yeni katıldım :)",
+            "Herkese kucak dolusu selamlar!",
+            "Nasılsınız, keyifler nasıl?",
+            "Ellerine sağlık, çok güzel olmuş!",
+            "Teşekkür ederim :)")) }
+    var yeniHazirMesaj by remember { mutableStateOf("") }
+    var hazirSilOnay by remember { mutableStateOf<String?>(null) }
+    fun hazirMesajlariKaydet(liste: List<String>) {
+        hazirMesajlar = liste
+        prefs.edit().putString("hazirMesajlar", liste.joinToString("\n")).apply()
+    }
+    var kanallarAcik by remember { mutableStateOf(false) }
+    var kanalArama by remember { mutableStateOf("") }
+    var aramaAcik by remember { mutableStateOf(false) }
+    var aramaMetni by remember { mutableStateOf("") }
     var kanalLoglari by remember { mutableStateOf(prefs.getBoolean("kanalLoglari", true)) }
     var ozelLoglari by remember { mutableStateOf(prefs.getBoolean("ozelLoglari", true)) }
+    var sunucuLoglari by remember { mutableStateOf(prefs.getBoolean("sunucuLoglari", true)) }
+    var loglarAcik by remember { mutableStateOf(false) }
+    var seciliLog by remember { mutableStateOf<String?>(null) }
+    var logArama by remember { mutableStateOf("") }
+    var logSilOnay by remember { mutableStateOf<String?>(null) }
+    var logTazeleme by remember { mutableStateOf(0) }
     var kilitli by remember { mutableStateOf(
         (prefs.getBoolean("kilitAcik", false) || prefs.getBoolean("gece", false)) &&
         !(Guvenlik.coz(prefs.getString("kilitSifre", "") ?: "")).isBlank()) }
+    var sifreKayitHatasiBildirildi by remember { mutableStateOf(false) }
     var girilenKilit by remember { mutableStateOf("") }
+    var kilitHata by remember { mutableStateOf(false) }
     var yeniKilit by remember { mutableStateOf("") }
+    // Uygulama onde mi: aktif penceredeyken bildirim gelmesin diye.
+    var uygulamaOnde by remember { mutableStateOf(true) }
     val yasamDongusu = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(yasamDongusu) {
+        val ondeGozlemci = androidx.lifecycle.LifecycleEventObserver { _, olay ->
+            when (olay) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> uygulamaOnde = true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> uygulamaOnde = false
+                else -> { }
+            }
+        }
+        yasamDongusu.addObserver(ondeGozlemci)
+        onDispose { yasamDongusu.removeObserver(ondeGozlemci) }
+    }
     androidx.compose.runtime.DisposableEffect(yasamDongusu, kilitAcik, kilitSifre, geceModu) {
         val gozlemci = androidx.lifecycle.LifecycleEventObserver { _, olay ->
             if (olay == androidx.lifecycle.Lifecycle.Event.ON_STOP &&
@@ -370,7 +612,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         yasamDongusu.addObserver(gozlemci)
         onDispose { yasamDongusu.removeObserver(gozlemci) }
     }
-    var saatGoster by remember { mutableStateOf(true) }
+    var saatGoster by remember { mutableStateOf(prefs.getBoolean("saatGoster", true)) }
     var yaziBoyutu by remember { mutableStateOf(prefs.getInt("yaziBoyutu", 13)) }
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
@@ -382,95 +624,456 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var tabSira by remember { mutableStateOf(0) }
     var sunucuDialog by remember { mutableStateOf(false) }
     var girilenSunucu by remember { mutableStateOf("") }
+    // "Farkli bir sunucuya baglan" ile secilen gecici adres;
+    // kayitli ana adresi (sunucuAdres) degistirmez.
+    var geciciSunucu by remember { mutableStateOf("") }
+    // Son baglanilan sunucu kayitli ana sunucu mu (sifre kapsami)
+    // istemcide tutulur (client.bagliSunucuAnaMi): activity
+    // yenilenince sifirlanip yabanci sifre kayitliyi ezemez.
 
     LaunchedEffect(Unit) {
         try {
             val metin = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                java.net.URL("https://raw.githubusercontent.com/Dostyeri/dostyeri-irc-android/main/surum.json")
-                    .openStream().bufferedReader().readText()
+                val baglanti = java.net.URL(
+                    "https://raw.githubusercontent.com/Dostyeri/dostyeri-irc-android/main/surum.json")
+                    .openConnection() as java.net.HttpURLConnection
+                baglanti.connectTimeout = 10_000
+                baglanti.readTimeout = 10_000
+                baglanti.inputStream.use { sinirliOku(it, 16_384) }
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 10) {
+            if (surum > 11) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
         } catch (_: Exception) { }
     }
-    LaunchedEffect(nick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
+    LaunchedEffect(nick, yedekNick, sunucuAdres, sunucuPort, sunucuSifre, nickServSifre, operSifre,
         ozelKomutlar, otoKanallar, sslKullan) {
-        prefs.edit()
-            .putString("nick", nick).putString("adres", sunucuAdres)
-            .putString("port", sunucuPort).putString("sunucuSifre", Guvenlik.sifrele(sunucuSifre))
-            .putString("nickServSifre", Guvenlik.sifrele(nickServSifre)).putString("operSifre", Guvenlik.sifrele(operSifre))
-            .putString("komutlar", ozelKomutlar).putString("kanallar", otoKanallar)
-            .putBoolean("ssl", sslKullan).apply()
+        val editor = prefs.edit()
+            .putString("nick", nick).putString("yedekNick", yedekNick)
+            .putString("adres", sunucuAdres)
+            .putString("port", sunucuPort)
+            .putString("kanallar", otoKanallar)
+            .putBoolean("ssl", sslKullan)
+        // Sifreleme basarisiz olursa sifre DUZ METIN kaydedilmez;
+        // eski kayit sifreliyse o kalir, duz metinse o da silinir.
+        var sifreHatasi = false
+        listOf("sunucuSifre" to sunucuSifre,
+            "nickServSifre" to nickServSifre,
+            "operSifre" to operSifre,
+            "komutlar" to ozelKomutlar).forEach { (anahtar, deger) ->
+            val sifreli = Guvenlik.sifrele(deger)
+            if (sifreli != null) {
+                editor.putString(anahtar, sifreli)
+            } else {
+                sifreHatasi = true
+                val eski = prefs.getString(anahtar, "") ?: ""
+                if (!eski.startsWith("enc:")) editor.remove(anahtar)
+            }
+        }
+        editor.apply()
+        if (sifreHatasi && !sifreKayitHatasiBildirildi) {
+            sifreKayitHatasiBildirildi = true
+            Toast.makeText(context,
+                "Şifre güvenli kaydedilemedi; düz metin olarak da saklanmadı.",
+                Toast.LENGTH_LONG).show()
+        } else if (!sifreHatasi) {
+            sifreKayitHatasiBildirildi = false
+        }
+    }
+
+    // Notify listesi yazildikca kaydet, kisa bekleyip hemen yokla.
+    LaunchedEffect(notifyNickler) {
+        prefs.edit().putString("notifyNickler", notifyNickler).apply()
+        kotlinx.coroutines.delay(1000)
+        client.notifySorgula()
+    }
+
+    fun radyoDurumunuSifirla(nesil: Int? = null) {
+        if (nesil != null && nesil != RadyoTutucu.nesil) return
+        RadyoTutucu.player = null
+        RadyoTutucu.caliyor = false
+        RadyoTutucu.yukleniyor = false
+        radyoPlayer = null
+        radyoCaliyor = false
+        radyoYukleniyor = false
     }
 
     fun radyoAc() {
-        if (RadyoTutucu.caliyor && RadyoTutucu.player != null) { radyoCaliyor = true; return }
-        radyoCaliyor = true
-        RadyoTutucu.caliyor = true
+        if (RadyoTutucu.caliyor && RadyoTutucu.player != null) {
+            radyoCaliyor = true
+            radyoYukleniyor = false
+            radyoPlayer = RadyoTutucu.player
+            return
+        }
+        if (RadyoTutucu.yukleniyor) {
+            radyoYukleniyor = true
+            return
+        }
+
+        val nesil = ++RadyoTutucu.nesil
+        RadyoTutucu.caliyor = false
+        RadyoTutucu.yukleniyor = true
+        radyoCaliyor = false
+        radyoYukleniyor = true
+
         Thread {
             try {
-                val pls = java.net.URL("http://dinle.dostfm.org:8948/listen.pls")
-                    .openStream().bufferedReader().readText()
+                val baglanti = java.net.URL(
+                    "http://dinle.dostfm.org:8948/listen.pls")
+                    .openConnection() as java.net.HttpURLConnection
+                baglanti.connectTimeout = 10_000
+                baglanti.readTimeout = 10_000
+                val pls = baglanti.inputStream.use { sinirliOku(it, 65_536) }
+                if (nesil != RadyoTutucu.nesil) return@Thread
                 val yayin = pls.lines().firstOrNull { it.startsWith("File1=") }
                     ?.removePrefix("File1=")?.trim()
                     ?: "http://dinle.dostfm.org:8948/"
-                val player = MediaPlayer()
-                player.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-                )
-                player.setVolume(radyoSes, radyoSes)
-                player.setDataSource(yayin)
-                player.setOnPreparedListener { it.start() }
-                player.setOnErrorListener { mp, _, _ ->
-                    try { mp.release() } catch (_: Exception) { }
-                    radyoCaliyor = false; RadyoTutucu.caliyor = false; RadyoTutucu.player = null
-                    true
+
+                scope.launch {
+                    if (nesil != RadyoTutucu.nesil) return@launch
+                    try {
+                        val player = MediaPlayer()
+                        RadyoTutucu.player = player
+                        radyoPlayer = player
+                        player.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        player.setVolume(radyoSes, radyoSes)
+                        player.setDataSource(yayin)
+                        player.setOnPreparedListener { mp ->
+                            if (nesil != RadyoTutucu.nesil ||
+                                RadyoTutucu.player !== mp) {
+                                try { mp.release() } catch (_: Exception) { }
+                                return@setOnPreparedListener
+                            }
+                            try {
+                                mp.start()
+                                RadyoTutucu.caliyor = true
+                                RadyoTutucu.yukleniyor = false
+                                radyoCaliyor = true
+                                radyoYukleniyor = false
+                            } catch (_: Exception) {
+                                try { mp.release() } catch (_: Exception) { }
+                                radyoDurumunuSifirla(nesil)
+                                Toast.makeText(context, "Radyo açılamadı",
+                                    Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        player.setOnErrorListener { mp, _, _ ->
+                            val guncel = nesil == RadyoTutucu.nesil &&
+                                RadyoTutucu.player === mp
+                            try { mp.release() } catch (_: Exception) { }
+                            if (guncel) {
+                                radyoDurumunuSifirla(nesil)
+                                Toast.makeText(context, "Radyo açılamadı",
+                                    Toast.LENGTH_SHORT).show()
+                            }
+                            true
+                        }
+                        player.setOnCompletionListener { mp ->
+                            val guncel = nesil == RadyoTutucu.nesil &&
+                                RadyoTutucu.player === mp
+                            try { mp.release() } catch (_: Exception) { }
+                            if (guncel) {
+                                radyoDurumunuSifirla(nesil)
+                                Toast.makeText(context, "Radyo yayını kesildi",
+                                    Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        player.prepareAsync()
+                    } catch (_: Exception) {
+                        if (nesil == RadyoTutucu.nesil) {
+                            try { RadyoTutucu.player?.release() }
+                            catch (_: Exception) { }
+                            radyoDurumunuSifirla(nesil)
+                            Toast.makeText(context, "Radyo açılamadı",
+                                Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
-                player.prepareAsync()
-                radyoPlayer = player
-                RadyoTutucu.player = player
             } catch (_: Exception) {
-                radyoCaliyor = false; RadyoTutucu.caliyor = false
+                scope.launch {
+                    if (nesil == RadyoTutucu.nesil) {
+                        radyoDurumunuSifirla(nesil)
+                        Toast.makeText(context, "Radyo açılamadı",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }.start()
     }
+
     fun radyoKapat() {
-        try { RadyoTutucu.player?.stop(); RadyoTutucu.player?.release() } catch (_: Exception) { }
-        try { if (radyoPlayer !== RadyoTutucu.player) { radyoPlayer?.stop(); radyoPlayer?.release() } } catch (_: Exception) { }
-        RadyoTutucu.player = null; RadyoTutucu.caliyor = false
-        radyoPlayer = null
-        radyoCaliyor = false
+        // Nesli ilerlet: devam eden PLS/MediaPlayer acilisi gec
+        // kalirsa radyoyu kendiliginden tekrar baslatamaz.
+        RadyoTutucu.nesil++
+        try { RadyoTutucu.player?.stop(); RadyoTutucu.player?.release() }
+        catch (_: Exception) { }
+        try {
+            if (radyoPlayer !== RadyoTutucu.player) {
+                radyoPlayer?.stop(); radyoPlayer?.release()
+            }
+        } catch (_: Exception) { }
+        radyoDurumunuSifirla()
     }
 
-    LaunchedEffect(aktifPencere) { client.pencereOkundu(aktifPencere) }
+    // Servis + wake lock tek kapidan (BaglantiYasamDongusu) yonetilir;
+    // buradaki kisayollar gece/gunduz gecisi gibi mevcut cagrilar icin.
+    fun baglantiServisiniBaslat() {
+        BaglantiYasamDongusu.servisBaslat(context)
+    }
+
+    fun baglantiServisiniDurdur() {
+        BaglantiYasamDongusu.servisDurdur(context)
+    }
+
+    // Giris ekrani Baglan butonu ve "Farkli bir sunucuya baglan"
+    // diyaloğu ayni yolu kullanir; ikisi de gercekten baglanir.
+    // Nick bossa sessiz kalinmaz, uyari gosterilir.
+    // Cikis / tum baglantilari kes: bekleyen mention/ozel
+    // bildirimleri de kalksin, dokununca giris ekrani acilmasin.
+    fun bildirimleriTemizle() {
+        try {
+            val nm = context.getSystemService(
+                Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancelAll()
+        } catch (_: Exception) { }
+    }
+
+    fun baglanmayaBasla(hedefAdres: String) {
+        if (nick.isBlank()) {
+            Toast.makeText(context, "Önce takma adınızı yazın",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        aktifPencere = "Sunucu"
+        if (!geceModu && Build.VERSION.SDK_INT >= 33) {
+            (context as? Activity)?.requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
+            )
+        }
+        val hedef = hedefAdres.trim().ifBlank { DostYeriVarsayilan.HOST }
+        // Sifreler ve ozel komutlar SADECE kayitli ana sunucuya
+        // (irc.dostyeri.org / ayarlardaki adres) gonderilir; farkli
+        // sunucuya DostYeri sifreleri gitmez.
+        val anaSunucuMu = hedef.equals(DostYeriVarsayilan.HOST, true) ||
+            hedef.equals(sunucuAdres.trim(), true)
+        client.bagliSunucuAnaMi = anaSunucuMu
+        // SSL acikken port bos/gecersiz (veya duz 6667 kalmissa)
+        // 6697 kullanilir, 6667'ye dusulmez.
+        val port = sunucuPort.toIntOrNull()?.takeIf { it in 1..65535 }
+            ?.takeUnless { sslKullan && it == DostYeriVarsayilan.PORT_TCP }
+            ?: if (sslKullan) DostYeriVarsayilan.PORT_TLS
+               else DostYeriVarsayilan.PORT_TCP
+        client.baglan(
+            host = hedef,
+            port = port,
+            nick = nick,
+            ilkKanal = otoKanallar,
+            useTls = sslKullan,
+            sunucuSifresi = if (anaSunucuMu) sunucuSifre else "",
+            nickServSifresi = if (anaSunucuMu) nickServSifre else "",
+            ozelKomutlar = if (anaSunucuMu) ozelKomutlar else "",
+            alternatifNick = yedekNick,
+            operSifresi = if (anaSunucuMu) operSifre else ""
+        )
+        girisEkrani = false
+        if (!geceModu) {
+            baglantiServisiniBaslat()
+            // Radyo sadece gunduz modunda otomatik acilir;
+            // gece modunda kullanici menuden acarsa acilir.
+            radyoAc()
+        }
+    }
+
+    // Gece/gunduz gecisinin tek kapisi: ikon, bildirim, on plan
+    // servisi ve radyo davranisi her yerden ayni olsun.
+    fun geceModuDegistir(acik: Boolean) {
+        geceModu = acik
+        prefs.edit().putBoolean("gece", acik).apply()
+        ikonNotYeriYap(acik || kilitAcik)
+        if (acik && kilitSifre.isBlank()) {
+            // Gece modu tek basina kilit degil: kullanici
+            // korundugunu sanmasin.
+            Toast.makeText(context,
+                "Kilit şifresi yok; gece modunda uygulama şifresiz açılır. " +
+                "Gizlilik ayarlarından kilit şifresi belirleyin.",
+                Toast.LENGTH_LONG).show()
+        }
+        if (acik) {
+            // Gizlilik: eski bildirimler ve baglanti bildirimi
+            // kalmasin; calan/yuklenen radyo da kapansin.
+            baglantiServisiniDurdur()
+            try {
+                val nm = context.getSystemService(
+                    Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancelAll()
+            } catch (_: Exception) { }
+            radyoKapat()
+        } else if (baglantiIstegi) {
+            // Gunduze donunce baglanti servisi geri gelir; radyo
+            // kendiliginden baslamaz, kullanici acarsa baslar.
+            baglantiServisiniBaslat()
+        }
+    }
+
+    // Uygulama gece modunda acilirsa onceki oturumdan kalan
+    // bildirim/servis/radyo da temizlensin. Gunduzde bagliysa
+    // servis durumu tazelenir; radyo otomatik baslatilmaz.
+    LaunchedEffect(geceModu) {
+        // Gece modunda son uygulamalar onizlemesinde sohbet
+        // gorunmesin (FLAG_SECURE); gunduzde kaldirilir.
+        try {
+            val pencere = (context as? Activity)?.window
+            if (geceModu) pencere?.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            else pencere?.clearFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        } catch (_: Exception) { }
+        if (geceModu) {
+            baglantiServisiniDurdur()
+            try {
+                val nm = context.getSystemService(
+                    Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancelAll()
+            } catch (_: Exception) { }
+            if (RadyoTutucu.caliyor || RadyoTutucu.yukleniyor) radyoKapat()
+        } else if (baglantiIstegi) {
+            baglantiServisiniBaslat()
+        }
+    }
+
+    // Geri tusu hiyerarsisi: once en ustteki diyalog/menü, sonra
+    // ayar kategorisi/ayarlar. Ana ve giris ekraninda uygulama
+    // kapanmaz; en fazla arka plana atilir. Cikis menuden yapilir.
+    BackHandler {
+        when {
+            kilitli -> { /* Kilit ekrani geri tusuyla asilamaz. */ }
+            hazirSilOnay != null -> hazirSilOnay = null
+            logSilOnay != null -> logSilOnay = null
+            banKaldirOnay != null -> banKaldirOnay = null
+            onayHareket != null -> onayHareket = null
+            seciliKullanici != null -> seciliKullanici = null
+            seciliLog != null -> seciliLog = null
+            loglarAcik -> loglarAcik = false
+            kanalAyarlariAcik -> kanalAyarlariAcik = false
+            banListesiAcik -> banListesiAcik = false
+            kanallarAcik -> kanallarAcik = false
+            aramaAcik -> aramaAcik = false
+            pencerelerAcik -> pencerelerAcik = false
+            kanalEkleAcik -> kanalEkleAcik = false
+            hakkindaAcik -> hakkindaAcik = false
+            paletAcik -> paletAcik = false
+            emojiAcik -> emojiAcik = false
+            hazirAcik -> hazirAcik = false
+            nickSifreKutusu -> nickSifreKutusu = false
+            guncellemeBaglanti.isNotBlank() -> guncellemeBaglanti = ""
+            sunucuDialog -> sunucuDialog = false
+            menuAcik -> menuAcik = false
+            ayarlarAcik && ayarKategori != "secim" -> ayarKategori = "secim"
+            ayarlarAcik -> ayarlarAcik = false
+            else -> (context as? Activity)?.moveTaskToBack(true)
+        }
+    }
+
+    // Secili pencere goz onunde mi: kilit/ayarlar/giris ekrani
+    // acikken veya uygulama arka plandayken degildir; o sirada
+    // gelen mention sekme isareti + uyari satiri birakir.
+    LaunchedEffect(aktifPencere, kilitli, ayarlarAcik, girisEkrani,
+        uygulamaOnde) {
+        client.aktifPencereyiBildir(aktifPencere,
+            gorunur = !kilitli && !ayarlarAcik && !girisEkrani &&
+                uygulamaOnde)
+    }
     LaunchedEffect(pencereler) {
         if (!pencereler.contains(aktifPencere) && pencereler.isNotEmpty()) {
             aktifPencere = pencereler.last()
         }
     }
     val aktifMesajlar = pencereMesajlari[aktifPencere].orEmpty()
-    val aktifKullanicilar = if (aktifPencere.startsWith("#")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
+    val aktifKullanicilar = if (aktifPencere.startsWith("#") || aktifPencere.startsWith("&")) kanalKullanicilari[aktifPencere].orEmpty() else emptyList()
+    // Multi-prefix NAMES: uye "~@%nick" gibi birden cok on ekle
+    // gelebilir; yetki, on eklerin icinde aranir (sadece basta degil).
+    fun onEkler(uye: String): String = uye.takeWhile { it in "~&@%+" }
+    fun halfopMu(uye: String): Boolean = '%' in onEkler(uye)
+    fun radyoOpMu(uye: String): Boolean = onEkler(uye).any { it in "~&@" }
     // Halfop (%) kullanicilarin nickleri: mesajlarda [SM] etiketi icin.
     // Herhangi bir kanalda % olanlar: ozel pencere sekmesi/mesaji icin.
     val tumHalfopNickler: Set<String> = kanalKullanicilari.values.flatten()
-        .filter { it.startsWith("%") }
+        .filter { halfopMu(it) }
         .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
         .toSet()
-    fun gmNickleri(pencere: String): Set<String> =
+    // Radyo op'lari: #Radyo kanalinda op (@ ve ustu) olanlarin kulaklik
+    // 🎧 eki HER YERDE gorunur (tum kanallarin kullanici listeleri ve
+    // mesajlari, ozel pencere sekmesi ve ozel mesajlar; [SM] ile ayni
+    // kapsam). #Radyo'ya girilmemisse liste bilinmez, ek cikmaz; op'luk
+    // giderse/kisi cikarsa ek kendiliginden kalkar.
+    fun radyoKanaliMi(pencere: String): Boolean =
+        pencere.equals("#Radyo", ignoreCase = true) ||
+            pencere.equals("&Radyo", ignoreCase = true)
+    val radyoOpNickler: Set<String> = kanalKullanicilari.entries
+        .filter { radyoKanaliMi(it.key) }
+        .flatMap { it.value }
+        .filter { radyoOpMu(it) }
+        .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+        .toSet()
+    // Ek kurali: [SM] ve kulakliktan sadece SON alinan yetkinin eki
+    // gorunur, digeri kaybolur. Secim, BAKILAN BAGLAMDA gosterilebilir
+    // ekler arasindan yapilir: kisi baska kanalda halfop ama bu
+    // kanalda % degilse [SM] burada gosterilemez; o zaman 🎧
+    // bastirilmaz, gorunur olan ek gosterilir, hicbiri kaybolmaz.
+    // Iki yetki ayni anda ilk kez gorulurse sira esit yazilir ve
+    // beraberlikte 🎧 kazanir (tutarlidir, onceki davranisin aynisi).
+    // Donus: ([SM] goster, 🎧 goster).
+    fun ekSecimi(nick: String, smVar: Boolean, djVar: Boolean): Pair<Boolean, Boolean> {
+        if (!smVar && !djVar) return false to false
+        if (smVar && !djVar) return true to false
+        if (!smVar && djVar) return false to true
+        val sira = ekSirasi[nick.lowercase()]
+        val h = sira?.first; val r = sira?.second
+        return when {
+            h != null && r == null -> true to false
+            r != null && h == null -> false to true
+            h != null && r != null && h > r -> true to false
+            else -> false to true
+        }
+    }
+    // Baglamda gosterilebilir [SM] adaylari: kanalda o kanalda % olanlar,
+    // ozelde herhangi bir kanalda % olan pencere sahibi.
+    fun smAdaylari(pencere: String): Set<String> =
         if (pencere.startsWith("#") || pencere.startsWith("&"))
             kanalKullanicilari[pencere].orEmpty()
-                .filter { it.startsWith("%") }
+                .filter { halfopMu(it) }
                 .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
                 .toSet()
         else if (pencere != "Sunucu" && pencere.lowercase() in tumHalfopNickler)
             setOf(pencere.lowercase())
         else emptySet()
+    // Baglamda gosterilebilir 🎧 adaylari: kanalda tum radyo op'lari,
+    // ozelde radyo op olan pencere sahibi.
+    fun djAdaylari(pencere: String): Set<String> =
+        if (pencere.startsWith("#") || pencere.startsWith("&"))
+            radyoOpNickler
+        else if (pencere != "Sunucu" && pencere.lowercase() in radyoOpNickler)
+            setOf(pencere.lowercase())
+        else emptySet()
+    fun gmNickleri(pencere: String): Set<String> {
+        val djler = djAdaylari(pencere)
+        return smAdaylari(pencere)
+            .filter { ekSecimi(it, true, it in djler).first }.toSet()
+    }
+    fun djNickleri(pencere: String): Set<String> {
+        val smler = smAdaylari(pencere)
+        return djAdaylari(pencere)
+            .filter { ekSecimi(it, it in smler, true).second }.toSet()
+    }
     val aktifGmNickler = gmNickleri(aktifPencere)
+    val aktifDjNickler = djNickleri(aktifPencere)
     val listState = rememberLazyListState()
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
@@ -481,7 +1084,20 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         if (aktifMesajlar.isNotEmpty()) listState.animateScrollToItem(aktifMesajlar.size - 1)
     }
 
-    val sonOzel by client.sonOzelMesaj.collectAsState()
+    val kanalModlari by client.kanalModlari.collectAsState()
+    val banListesi by client.banListesi.collectAsState()
+    val banListesiYukleniyor by client.banListesiYukleniyor.collectAsState()
+    val kanalModHatasi by client.kanalModHatasi.collectAsState()
+    val kanalListesi by client.kanalListesi.collectAsState()
+    val kanalListesiYukleniyor by client.kanalListesiYukleniyor.collectAsState()
+    val kanalListesiHata by client.kanalListesiHata.collectAsState()
+    // /list komutu da ⋮ -> Kanallar ile ayni diyalogu acar.
+    LaunchedEffect(client) {
+        client.kanalListesiAcIstekleri.collect {
+            kanalArama = ""
+            kanallarAcik = true
+        }
+    }
     val globalMesaj by client.globalMesaj.collectAsState()
     val nickSifreIstegi by client.nickSifreIstegi.collectAsState()
     LaunchedEffect(nickSifreIstegi) {
@@ -496,51 +1112,245 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             globalBanner = null
         }
     }
-    LaunchedEffect(sonOzel, geceModu, bildirimlerAcik) {
-        val mesaj = sonOzel
-        if (mesaj != null && !geceModu && bildirimlerAcik) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= 26) {
-                nm.createNotificationChannel(
-                    NotificationChannel("mesajlar", "Mesajlar", NotificationManager.IMPORTANCE_DEFAULT)
-                )
+    // Bildirimler: ozel mesaj + kanalda nick mention. Gece modunda
+    // hic bildirim yok, bildirimler anahtari kapaliysa da yok.
+    // O pencere aktifken ve uygulama ondeyken bildirim gelmez.
+    // Bildirimde mesaj metni gorunmez; ozelde gonderen nick,
+    // mention'da kanal ve gonderen belli olur. Titreşim anahtari
+    // aciksa bildirim titrer (kanal ayari degisebilsin diye
+    // titresimli/titresimsiz iki kanal kullanilir).
+    // Bildirim kuyrugu sirayla islenir; hizli ard arda mesajlarda
+    // olay kaybolmaz. Guncel ayar/aktif pencere degerleri
+    // rememberUpdatedState ile okunur.
+    val guncelGeceModu by androidx.compose.runtime.rememberUpdatedState(geceModu)
+    val guncelBildirimlerAcik by
+        androidx.compose.runtime.rememberUpdatedState(bildirimlerAcik)
+    val guncelTitresim by androidx.compose.runtime.rememberUpdatedState(titresim)
+    val guncelAktifPencere by
+        androidx.compose.runtime.rememberUpdatedState(aktifPencere)
+    val guncelUygulamaOnde by
+        androidx.compose.runtime.rememberUpdatedState(uygulamaOnde)
+    val guncelKilitli by
+        androidx.compose.runtime.rememberUpdatedState(kilitli)
+    val guncelAyarlarAcik by
+        androidx.compose.runtime.rememberUpdatedState(ayarlarAcik)
+    val guncelGirisEkrani by
+        androidx.compose.runtime.rememberUpdatedState(girisEkrani)
+    LaunchedEffect(client) {
+      client.bildirimler.collect { olay ->
+        val geceModu = guncelGeceModu
+        val bildirimlerAcik = guncelBildirimlerAcik
+        val titresim = guncelTitresim
+        if (geceModu || !bildirimlerAcik) return@collect
+        // Kilit/ayarlar/giris ekranindayken pencere goz onunde
+        // degil: bildirim bastirilmaz (gece kurali yukarida).
+        if (guncelUygulamaOnde && !guncelKilitli &&
+            !guncelAyarlarAcik && !guncelGirisEkrani &&
+            olay.pencere.equals(guncelAktifPencere, ignoreCase = true))
+            return@collect
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val kanalId = if (titresim) "mesajlar_titresimli" else "mesajlar"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val kanal = NotificationChannel(kanalId, "Mesajlar",
+                NotificationManager.IMPORTANCE_DEFAULT)
+            kanal.enableVibration(titresim)
+            if (titresim) kanal.vibrationPattern = longArrayOf(0, 200, 100, 200)
+            nm.createNotificationChannel(kanal)
+        }
+        val bildirimId = when {
+            olay.notify -> "notify:" + olay.gonderen.lowercase()
+            olay.mention -> "mention:" + olay.pencere.lowercase()
+            else -> "ozel:" + olay.pencere.lowercase()
+        }
+        // Dokununca ilgili pencere acilsin: pencere adi intent
+        // ekine konur, her pencere icin ayri istek kodu kullanilir
+        // ki ekler birbirini ezmesin.
+        val acIntent = PendingIntent.getActivity(
+            context, bildirimId.hashCode(),
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EK_PENCERE, olay.pencere)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val baslik = if (olay.mention) olay.pencere else olay.gonderen
+        val metin = when {
+            olay.notify -> "Çevrimiçi oldu"
+            olay.mention -> "${olay.gonderen} takma adınızı söyledi"
+            else -> "Yeni özel mesaj"
+        }
+        // Notification.Builder(context, kanalId) API 26+; minSdk 24
+        // oldugu icin Android 7'de kanalsiz kurucu kullanilir.
+        val bildirimKurucu = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(context, kanalId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        val bildirim = bildirimKurucu
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle(baslik)
+            .setContentText(metin)
+            .setContentIntent(acIntent)
+            .setAutoCancel(true)
+            .apply {
+                if (titresim) setVibrate(longArrayOf(0, 200, 100, 200))
             }
-            val acIntent = PendingIntent.getActivity(
-                context, 0, Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val bildirim = Notification.Builder(context, "mesajlar")
-                .setSmallIcon(android.R.drawable.ic_dialog_email)
-                .setContentTitle(mesaj.first)
-                .setContentText(mesaj.second)
-                .setContentIntent(acIntent)
-                .setAutoCancel(true)
-                .build()
-            try { nm.notify(mesaj.first.hashCode(), bildirim) } catch (_: SecurityException) { }
+            .build()
+        try { nm.notify(bildirimId.hashCode(), bildirim) }
+        catch (_: SecurityException) { }
+      }
+    }
+    // Bildirime dokunulunca istenen pencere aktif olsun. Pencere
+    // henuz listede degilse (baglanti yeni kuruluyor olabilir)
+    // listeye girince gecilir.
+    val acilacakPencere by MainActivity.acilacakPencere.collectAsState()
+    LaunchedEffect(acilacakPencere, pencereler) {
+        val hedef = acilacakPencere ?: return@LaunchedEffect
+        val eslesen = pencereler.firstOrNull {
+            it.equals(hedef, ignoreCase = true) }
+        if (eslesen != null) {
+            aktifPencere = eslesen
+            MainActivity.acilacakPencere.value = null
         }
     }
-    LaunchedEffect(geceModu, durum) {
-        if (geceModu || durum.contains("Bağlı")) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val kilit = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DostyeriRC:gece")
-            kilit.acquire(12 * 60 * 60 * 1000L)
+    // Pencere acilinca o pencerenin bekleyen bildirimi kalksin.
+    LaunchedEffect(aktifPencere) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        nm.cancel(("ozel:" + aktifPencere.lowercase()).hashCode())
+        nm.cancel(("mention:" + aktifPencere.lowercase()).hashCode())
+    }
+    // Servis + wake lock senkronu: bagli kalmak isteniyorsa (gecici
+    // kopmada otomatik yeniden baglanma araligi dahil) tek wake lock
+    // tutulur, gunduzde on plan servisi de calisir; gece modunda
+    // servis durur (bildirim yok) ama wake lock baglantiyi yasatir.
+    // Baglanti istegi bitince (Tum Baglantilari Kes, /quit, Cikis)
+    // ikisi de birakilir, "bagli" bildirimi kalmaz.
+    LaunchedEffect(geceModu, baglantiIstegi) {
+        if (baglantiIstegi) {
+            BaglantiYasamDongusu.wakeLockAl(context)
+            if (geceModu) BaglantiYasamDongusu.servisDurdur(context)
+            else BaglantiYasamDongusu.servisBaslat(context)
+        } else {
+            BaglantiYasamDongusu.hepsiniDurdur(context)
         }
     }
 
+    // Kilit her seyin ustunde: diyaloglar (log, ban listesi vb.)
+    // kilitten once cizilirse ayri pencere olarak kilidin ustune
+    // cikar. Bu yuzden kilit kontrolu ilk diyalogdan once gelir;
+    // acik diyalog durumu korunur ama kilit acilmadan gorunmez.
+    if (kilitli) {
+        Column(modifier = modifier.fillMaxSize().background(Color.Black).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Text("🔒", fontSize = 56.sp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text("DostyeriRC kilitli", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(20.dp))
+            OutlinedTextField(value = girilenKilit,
+                onValueChange = { girilenKilit = it; kilitHata = false },
+                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedContainerColor = Color(0xFF222222),
+                    unfocusedContainerColor = Color(0xFF222222)),
+                modifier = Modifier.fillMaxWidth())
+            if (kilitHata) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Şifre yanlış", color = Color(0xFFFF5252),
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = {
+                if (girilenKilit == kilitSifre) {
+                    kilitli = false; girilenKilit = ""; kilitHata = false
+                } else {
+                    // Yanlis sifre: uyari goster, alani temizle.
+                    kilitHata = true; girilenKilit = ""
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Kilidi Aç") }
+        }
+        return
+    }
+
+
     if (seciliKullanici != null) {
-        val hareketler = listOf("Whois", "Kick", "Kick/ban", "Ping", "PV", "Op ver (+o)", "Halfop ver (+h)", "Voice ver (+v)", "Op al (-o)", "Halfop al (-h)", "Voice al (-v)")
+        val hedefHam = seciliKullanici!!
+        val hedefNick = hedefHam.trim().trimStart('~', '&', '@', '%', '+')
+        // Kendi nickine kick/ban/op alma gibi islemler gosterilmez.
+        val kendiMi = hedefNick.equals(client.gecerliNick, ignoreCase = true)
+        // Yetki suzmesi: aktif kanaldaki kendi prefix'ime gore
+        // op gerektiren islemler gizlenir. Seviye: ~=5 &=4 @=3 %=2 +=1
+        fun yetkiSeviyesi(ham: String?): Int = when (ham?.firstOrNull()) {
+            '~' -> 5; '&' -> 4; '@' -> 3; '%' -> 2; '+' -> 1; else -> 0
+        }
+        val benimYetkim = yetkiSeviyesi(aktifKullanicilar.firstOrNull {
+            it.trimStart('~', '&', '@', '%', '+')
+                .equals(client.gecerliNick, ignoreCase = true)
+        })
+        val hareketler = if (kendiMi) listOf("Whois", "Ping")
+        else buildList {
+            add("Whois")
+            if (benimYetkim >= 2) { add("Kick"); add("Kick/ban"); add("Ban") }
+            add("Ping"); add("PV"); add("Davet et")
+            add(if (client.yoksayiliyorMu(hedefHam)) "Yoksaymayı kaldır" else "Yoksay")
+            if (benimYetkim >= 2) {
+                add("Op ver (+o)")
+                if (benimYetkim >= 4) { add("Admin ver (+a)"); add("Kurucu ver (+q)") }
+                add("Halfop ver (+h)"); add("Voice ver (+v)")
+                add("Op al (-o)")
+                if (benimYetkim >= 4) { add("Admin al (-a)"); add("Kurucu al (-q)") }
+                add("Halfop al (-h)"); add("Voice al (-v)")
+            }
+        }
+        // Baslikta hedef nick, [SM]/kulaklik ekiyle (kullanici
+        // listesindeki gorunumun aynisi).
+        val baslikMetni = buildAnnotatedString {
+            append("Hareketler: ")
+            append(hedefHam.trim())
+            val (baslikSm, baslikDj) = ekSecimi(hedefNick,
+                halfopMu(hedefHam.trim()),
+                hedefNick.lowercase() in radyoOpNickler)
+            if (baslikSm) {
+                withStyle(SpanStyle(
+                    color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
+                    fontWeight = FontWeight.Bold)) { append("[SM]") }
+            }
+            if (baslikDj) {
+                withStyle(SpanStyle(
+                    color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
+                    fontWeight = FontWeight.Bold)) { append("🎧") }
+            }
+        }
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { seciliKullanici = null },
-            title = { Text("Hareketler") },
+            title = { Text(baslikMetni) },
             text = {
                 LazyColumn {
                     items(hareketler) { hareket ->
-                        Text(hareket, style = MaterialTheme.typography.bodyLarge,
+                        Text(hareket, fontSize = (yaziBoyutu + 3).sp,
                             modifier = Modifier.fillMaxWidth().clickable {
-                                val hedef = seciliKullanici!!
-                                client.kullaniciHareketiGonder(aktifPencere, hedef, hareket)
-                                if (hareket == "PV") {
-                                    aktifPencere = hedef.trim().trimStart('~', '&', '@', '%', '+')
+                                // Kick/ban tek dokunusla degil, onayli.
+                                if (hareket == "Kick" || hareket == "Kick/ban" ||
+                                        hareket == "Ban") {
+                                    onayHareket = hareket to hedefHam
+                                } else {
+                                    client.kullaniciHareketiGonder(
+                                        aktifPencere, hedefHam, hareket)
+                                    if (hareket == "PV") {
+                                        aktifPencere = hedefNick
+                                    }
                                 }
                                 seciliKullanici = null
                             }.padding(vertical = 10.dp, horizontal = 4.dp))
@@ -550,14 +1360,44 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             confirmButton = { TextButton(onClick = { seciliKullanici = null }) { Text("Kapat") } }
         )
     }
+    if (onayHareket != null) {
+        val (onaylanacakHareket, onayHedefHam) = onayHareket!!
+        val onayHedefNick = onayHedefHam.trim().trimStart('~', '&', '@', '%', '+')
+        val onayMetni = when (onaylanacakHareket) {
+            "Kick" -> "$onayHedefNick $aktifPencere kanalından atılsın mı?"
+            "Kick/ban" -> "$onayHedefNick $aktifPencere kanalından atılıp yasaklansın mı?"
+            else -> "$onayHedefNick $aktifPencere kanalında yasaklansın mı?"
+        }
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { onayHareket = null },
+            title = { Text("Onay") },
+            text = { Text(onayMetni, fontSize = (yaziBoyutu + 3).sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    client.kullaniciHareketiGonder(
+                        aktifPencere, onayHedefHam, onaylanacakHareket)
+                    onayHareket = null
+                }) { Text("Evet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { onayHareket = null }) { Text("Hayır") }
+            }
+        )
+    }
     if (pencerelerAcik) {
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { pencerelerAcik = false },
             title = { Text("Pencereler") },
             text = {
                 Column {
                     pencereler.forEach { pencere ->
-                        Text(pencere, style = MaterialTheme.typography.bodyLarge,
+                        Text(pencere, fontSize = (yaziBoyutu + 3).sp,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 aktifPencere = pencere; pencerelerAcik = false
                             }.padding(vertical = 10.dp, horizontal = 4.dp))
@@ -569,10 +1409,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
     if (kanalEkleAcik) {
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { kanalEkleAcik = false },
             title = { Text("Kanala Gir") },
             text = {
                 OutlinedTextField(value = yeniKanalText, onValueChange = { yeniKanalText = it },
+                        colors = diyalogAlanRenkleri(geceModu),
                     placeholder = { Text("#Radyo") }, singleLine = true)
             },
             confirmButton = {
@@ -589,8 +1433,423 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             dismissButton = { TextButton(onClick = { kanalEkleAcik = false }) { Text("Vazgeç") } }
         )
     }
+    if (kanallarAcik) {
+        val gosterilenKanallar = kanalListesi
+            .filter { kanalArama.isBlank() ||
+                it.ad.contains(kanalArama, ignoreCase = true) ||
+                it.konu.contains(kanalArama, ignoreCase = true) }
+            .sortedByDescending { it.kullaniciSayisi }
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { kanallarAcik = false },
+            title = { Text("Kanallar") },
+            text = {
+                Column {
+                    OutlinedTextField(value = kanalArama,
+                        colors = diyalogAlanRenkleri(geceModu),
+                        onValueChange = { kanalArama = it },
+                        placeholder = { Text("Kanal ara") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (kanalListesiHata) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Liste alınamadı, tekrar dene",
+                                fontSize = (yaziBoyutu + 1).sp,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = { client.kanalListesiIste() }) {
+                                Text("Yenile")
+                            }
+                        }
+                    } else if (kanalListesiYukleniyor && kanalListesi.isEmpty()) {
+                        Text("Kanallar yükleniyor...")
+                    } else if (gosterilenKanallar.isEmpty()) {
+                        Text(if (kanalListesiYukleniyor) "Kanallar yükleniyor..."
+                            else "Kanal bulunamadı")
+                    }
+                    LazyColumn(modifier = Modifier.height(400.dp)) {
+                        items(gosterilenKanallar) { kanal ->
+                            Column(modifier = Modifier.fillMaxWidth()
+                                .clickable {
+                                    client.kanalaKatil(kanal.ad)
+                                    aktifPencere = kanal.ad
+                                    kanallarAcik = false
+                                }.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                                Text("${kanal.ad} (${kanal.kullaniciSayisi})",
+                                    fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 3).sp)
+                                if (kanal.konu.isNotBlank()) {
+                                    Text(kanal.konu, fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { kanallarAcik = false }) { Text("Kapat") } }
+        )
+    }
+    if (aramaAcik) {
+        val eslesenler = if (aramaMetni.isBlank()) emptyList()
+            else aktifMesajlar.withIndex()
+                .filter { renkliMetin(it.value).text
+                    .contains(aramaMetni, ignoreCase = true) }
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { aramaAcik = false },
+            title = { Text("Ara: $aktifPencere") },
+            text = {
+                Column {
+                    OutlinedTextField(value = aramaMetni,
+                        colors = diyalogAlanRenkleri(geceModu),
+                        onValueChange = { aramaMetni = it },
+                        placeholder = { Text("Kelime ara") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (aramaMetni.isNotBlank()) {
+                        Text("${eslesenler.size} sonuç bulundu", fontSize = (yaziBoyutu + 1).sp,
+                            color = Color.Gray)
+                    }
+                    LazyColumn(modifier = Modifier.height(400.dp)) {
+                        items(eslesenler) { (sira, satir) ->
+                            Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler,
+                                geceModu, aktifDjNickler),
+                                fontSize = yaziBoyutu.sp,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        aramaAcik = false
+                                        scope.launch {
+                                            listState.animateScrollToItem(sira)
+                                        }
+                                    }.padding(vertical = 8.dp, horizontal = 4.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { aramaAcik = false }) { Text("Kapat") } }
+        )
+    }
+    if (loglarAcik && seciliLog == null) {
+        // Liste sadece acilirken ve silme sonrasi (logTazeleme)
+        // okunur; her cizimde bastan okunmaz.
+        val loglar = remember(logTazeleme) { client.loglariListele() }
+        val logGruplari = listOf(
+            "Sunucu" to loglar.filter { it.ad == "Sunucu" },
+            "Kanallar" to loglar.filter { it.ad.startsWith("#") || it.ad.startsWith("&") },
+            "Özel mesajlar" to loglar.filter {
+                it.ad != "Sunucu" && !it.ad.startsWith("#") && !it.ad.startsWith("&") }
+        ).filter { it.second.isNotEmpty() }
+        AlertDialog(
+            onDismissRequest = { loglarAcik = false },
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            title = { Text("Loglar") },
+            text = {
+                if (loglar.isEmpty()) {
+                    Text("Kayıtlı log yok")
+                } else {
+                    LazyColumn(modifier = Modifier.height(400.dp)) {
+                        logGruplari.forEach { (baslik, grup) ->
+                            item {
+                                Text(baslik, fontWeight = FontWeight.Bold,
+                                    fontSize = (yaziBoyutu + 2).sp, color = Color.Gray,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                            }
+                            items(grup) { log ->
+                                val kapali = when {
+                                    log.ad == "Sunucu" -> !sunucuLoglari
+                                    log.ad.startsWith("#") || log.ad.startsWith("&") -> !kanalLoglari
+                                    else -> !ozelLoglari
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable {
+                                            logArama = ""
+                                            seciliLog = log.ad
+                                        }.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                                    Text(log.ad, fontWeight = FontWeight.Bold,
+                                        fontSize = (yaziBoyutu + 3).sp, modifier = Modifier.weight(1f))
+                                    Text("${log.satirSayisi} satır" +
+                                        if (kapali) " • log kapalı" else "",
+                                        fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { loglarAcik = false }) { Text("Kapat") } }
+        )
+    }
+    if (loglarAcik && seciliLog != null) {
+        val logPencere = seciliLog!!
+        val logSatirlari = remember(logPencere, logTazeleme) {
+            client.logOku(logPencere)
+        }
+        val gosterilenLog = remember(logSatirlari, logArama) {
+            if (logArama.isBlank()) logSatirlari
+            else logSatirlari.filter {
+                renkliMetin(it).text.contains(logArama, ignoreCase = true) }
+        }
+        AlertDialog(
+            onDismissRequest = { seciliLog = null },
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            title = { Text("Log: $logPencere") },
+            text = {
+                Column {
+                    OutlinedTextField(value = logArama,
+                        colors = diyalogAlanRenkleri(geceModu),
+                        onValueChange = { logArama = it },
+                        placeholder = { Text("Logda ara") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (logArama.isNotBlank()) {
+                        Text("${gosterilenLog.size} sonuç bulundu", fontSize = (yaziBoyutu + 1).sp,
+                            color = Color.Gray)
+                    }
+                    LazyColumn(modifier = Modifier.height(400.dp)) {
+                        items(gosterilenLog) { satir ->
+                            Text(mesajMetni(satir, saatGoster, gecerliNick,
+                                geceModu = geceModu),
+                                fontSize = yaziBoyutu.sp,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(vertical = 3.dp, horizontal = 4.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { logSilOnay = logPencere }) {
+                        Text("Sil", color = Color(0xFFC62828))
+                    }
+                    TextButton(onClick = {
+                        try {
+                            val paylas = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "DostyeriRC log: $logPencere")
+                                putExtra(Intent.EXTRA_TEXT,
+                                    logSatirlari.joinToString("\n") { renkliMetin(it).text })
+                            }
+                            context.startActivity(Intent.createChooser(paylas, "Logu paylaş"))
+                        } catch (_: Exception) { }
+                    }) { Text("Paylaş") }
+                    TextButton(onClick = { seciliLog = null }) { Text("Kapat") }
+                }
+            }
+        )
+    }
+    if (logSilOnay != null) {
+        val silinecek = logSilOnay!!
+        AlertDialog(
+            onDismissRequest = { logSilOnay = null },
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            title = { Text("Log silinsin mi?") },
+            text = { Text("$silinecek logu silinecek. Bu geri alınamaz.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    client.logSil(silinecek)
+                    logSilOnay = null
+                    seciliLog = null
+                    logTazeleme++
+                }) { Text("Sil", color = Color(0xFFC62828)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { logSilOnay = null }) { Text("Vazgeç") }
+            }
+        )
+    }
+    if (kanalAyarlariAcik) {
+        val modBilgisi = kanalModlari?.takeIf {
+            it.kanal.equals(aktifPencere, ignoreCase = true) }
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { kanalAyarlariAcik = false },
+            title = { Text("Kanal ayarları: $aktifPencere") },
+            text = {
+                Column {
+                    if (modBilgisi == null) {
+                        Text("Kanal modları yükleniyor...")
+                    } else {
+                        Text("Mevcut modlar: +" + modBilgisi.modlar.ifBlank { "(yok)" },
+                            fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val modListesi = listOf(
+                            'm' to "Moderasyon (sadece yetkililer yazar)",
+                            't' to "Konu kilidi (sadece op konu değiştirir)",
+                            'n' to "Dışarıdan mesaj yok",
+                            'i' to "Davetli (sadece davetle girilir)",
+                            's' to "Gizli kanal",
+                            'k' to "Kanal şifresi",
+                            'l' to "Kullanıcı limiti")
+                        LazyColumn(modifier = Modifier.height(360.dp)) {
+                            items(modListesi) { (mod, aciklama) ->
+                                val acikMi = mod in modBilgisi.modlar
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(vertical = 6.dp)) {
+                                        Text("+$mod  $aciklama",
+                                            fontSize = (yaziBoyutu + 2).sp,
+                                            modifier = Modifier.weight(1f))
+                                        Switch(checked = acikMi, onCheckedChange = { yeni ->
+                                            when (mod) {
+                                                'k' -> if (yeni) {
+                                                    if (modSifre.isNotBlank())
+                                                        client.kanalModuDegistir(
+                                                            aktifPencere, mod, true, modSifre.trim())
+                                                } else {
+                                                    val mevcut = modBilgisi.parametreler['k']
+                                                        ?.takeIf { it != "*" } ?: modSifre.trim()
+                                                    client.kanalModuDegistir(
+                                                        aktifPencere, mod, false, mevcut)
+                                                }
+                                                'l' -> if (yeni) {
+                                                    val limit = modLimit.trim().toIntOrNull()
+                                                    if (limit != null && limit > 0)
+                                                        client.kanalModuDegistir(
+                                                            aktifPencere, mod, true, limit.toString())
+                                                } else client.kanalModuDegistir(
+                                                    aktifPencere, mod, false)
+                                                else -> client.kanalModuDegistir(
+                                                    aktifPencere, mod, yeni)
+                                            }
+                                        })
+                                    }
+                                    if (mod == 'k') {
+                                        OutlinedTextField(value = modSifre,
+                                            colors = diyalogAlanRenkleri(geceModu),
+                                            onValueChange = { modSifre = it },
+                                            placeholder = { Text(
+                                                if (acikMi) "Şifreyi kaldırmak için gerekirse buraya yazın"
+                                                else "Yeni kanal şifresi") },
+                                            visualTransformation =
+                                                PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth())
+                                    }
+                                    if (mod == 'l') {
+                                        OutlinedTextField(value = modLimit,
+                                            colors = diyalogAlanRenkleri(geceModu),
+                                            onValueChange = { deger ->
+                                                modLimit = deger.filter { it.isDigit() } },
+                                            placeholder = { Text(
+                                                modBilgisi.parametreler['l']
+                                                    ?.let { "Mevcut limit: $it" }
+                                                    ?: "Kullanıcı limiti (örn. 50)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            }
+                        }
+                        Text("Yetkiniz yoksa sunucu değişikliği reddeder.",
+                            fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                    }
+                    if (kanalModHatasi != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Hata: ${kanalModHatasi!!.second}",
+                            color = Color(0xFFC62828),
+                            fontSize = (yaziBoyutu + 2).sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { client.kanalModlariIste(aktifPencere) }) {
+                        Text("Yenile") }
+                    TextButton(onClick = { kanalAyarlariAcik = false }) { Text("Kapat") }
+                }
+            }
+        )
+    }
+    if (banListesiAcik) {
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { banListesiAcik = false },
+            title = { Text("Ban listesi: $aktifPencere") },
+            text = {
+                Column {
+                    if (banListesiYukleniyor && banListesi.isEmpty()) {
+                        Text("Ban listesi yükleniyor...")
+                    } else if (banListesi.isEmpty()) {
+                        Text("Bu kanalda ban yok")
+                    }
+                    LazyColumn(modifier = Modifier.height(400.dp)) {
+                        items(banListesi) { ban ->
+                            Column(modifier = Modifier.fillMaxWidth()
+                                .clickable { banKaldirOnay = ban.maske }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)) {
+                                Text(ban.maske, fontWeight = FontWeight.Bold,
+                                    fontSize = (yaziBoyutu + 3).sp)
+                                val tarih = if (ban.zaman > 0)
+                                    java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",
+                                        java.util.Locale("tr"))
+                                        .format(java.util.Date(ban.zaman * 1000))
+                                else ""
+                                Text(listOf(ban.koyan, tarih)
+                                    .filter { it.isNotBlank() }.joinToString(" • "),
+                                    fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                            }
+                        }
+                    }
+                    if (kanalModHatasi != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Hata: ${kanalModHatasi!!.second}",
+                            color = Color(0xFFC62828),
+                            fontSize = (yaziBoyutu + 2).sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { client.banListesiIste(aktifPencere) }) {
+                        Text("Yenile") }
+                    TextButton(onClick = { banListesiAcik = false }) { Text("Kapat") }
+                }
+            }
+        )
+    }
+    if (banKaldirOnay != null) {
+        val maske = banKaldirOnay!!
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { banKaldirOnay = null },
+            title = { Text("Ban kaldırılsın mı?") },
+            text = { Text("$maske banı $aktifPencere kanalından kaldırılacak.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    client.banKaldir(aktifPencere, maske)
+                    banKaldirOnay = null
+                }) { Text("Kaldır", color = Color(0xFFC62828)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { banKaldirOnay = null }) { Text("Vazgeç") }
+            }
+        )
+    }
     if (hakkindaAcik) {
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { hakkindaAcik = false },
             title = { Text("DostyeriRC") },
             text = { Text("DostYeri.Org sohbet uygulaması\nirc.dostyeri.org") },
@@ -600,6 +1859,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
 
     if (paletAcik) {
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { paletAcik = false },
             title = { Text("Metin düzenle") },
             text = {
@@ -609,9 +1871,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             satirRenkler.forEach { renk ->
                                 val kod = mircRenkleri.indexOf(renk)
+                                val secili = seciliOnRenk == kod
                                 Box(modifier = Modifier.size(34.dp)
                                     .background(renk)
-                                    .clickable { seciliOnRenk = kod })
+                                    .border(if (secili) 3.dp else 1.dp,
+                                        if (secili) Pembe else Color.Gray)
+                                    .clickable { seciliOnRenk = kod },
+                                    contentAlignment = Alignment.Center) {
+                                    if (secili) Text("✓", fontWeight = FontWeight.Bold,
+                                        color = if (kod in listOf(0, 8, 9, 11, 15))
+                                            Color.Black else Color.White)
+                                }
                             }
                         }
                     }
@@ -620,11 +1890,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             satirRenkler.forEach { renk ->
                                 val kod = mircRenkleri.indexOf(renk)
+                                val secili = seciliArkaRenk == kod
                                 Box(modifier = Modifier.size(34.dp)
                                     .background(renk)
-                                    .clickable { seciliArkaRenk = kod })
+                                    .border(if (secili) 3.dp else 1.dp,
+                                        if (secili) Pembe else Color.Gray)
+                                    .clickable { seciliArkaRenk = kod },
+                                    contentAlignment = Alignment.Center) {
+                                    if (secili) Text("✓", fontWeight = FontWeight.Bold,
+                                        color = if (kod in listOf(0, 8, 9, 11, 15))
+                                            Color.Black else Color.White)
+                                }
                             }
                         }
+                    }
+                    // Secilen renklerin onizlemesi.
+                    Box(modifier = Modifier.fillMaxWidth()
+                        .background(seciliArkaRenk?.let { mircRenkleri[it] }
+                            ?: if (geceModu) Color.Black else Color.White)
+                        .border(1.dp, Color.Gray)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text("Önizleme: Merhaba herkese!",
+                            fontWeight = FontWeight.Bold,
+                            color = seciliOnRenk?.let { mircRenkleri[it] }
+                                ?: if (geceModu) Color.White else Color.Black)
                     }
                     TextButton(onClick = { seciliOnRenk = null; seciliArkaRenk = null }) {
                         Text("Renkleri temizle")
@@ -636,24 +1925,35 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     if (nickSifreKutusu) {
-        AlertDialog(onDismissRequest = { nickSifreKutusu = false },
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { nickSifreKutusu = false },
             title = { Text("Kayıtlı nick") },
             text = { Column {
                 Text("Bu nick kayıtlı bir nicktir, lütfen şifrenizi girin.")
                 OutlinedTextField(value = girilenNickSifre,
+                        colors = diyalogAlanRenkleri(geceModu),
                     onValueChange = { girilenNickSifre = it },
                     label = { Text("Nick şifresi") }, singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation())
             } },
             confirmButton = { TextButton(onClick = {
                 client.nickSifresiGonder(girilenNickSifre)
-                nickServSifre = girilenNickSifre
+                // Yabanci sunucuda girilen sifre kayitli ana sunucu
+                // NickServ sifresini ezmesin.
+                if (client.bagliSunucuAnaMi) nickServSifre = girilenNickSifre
                 girilenNickSifre = ""; nickSifreKutusu = false
             }) { Text("Gönder") } },
             dismissButton = { TextButton(onClick = { nickSifreKutusu = false }) { Text("Sonra") } })
     }
     if (guncellemeBaglanti.isNotBlank()) {
-        AlertDialog(onDismissRequest = { guncellemeBaglanti = "" },
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { guncellemeBaglanti = "" },
             title = { Text("Yeni sürüm var") },
             text = { Text("DostyeriRC'nin yeni sürümü çıktı. Güncellensin mi?") },
             confirmButton = { TextButton(onClick = {
@@ -664,31 +1964,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }) { Text("Güncelle") } },
             dismissButton = { TextButton(onClick = { guncellemeBaglanti = "" }) { Text("Sonra") } })
     }
-    if (kilitli) {
-        Column(modifier = modifier.fillMaxSize().background(Color.Black).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            Text("🔒", fontSize = 56.sp)
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("DostyeriRC kilitli", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(20.dp))
-            OutlinedTextField(value = girilenKilit, onValueChange = { girilenKilit = it },
-                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedContainerColor = Color(0xFF222222),
-                    unfocusedContainerColor = Color(0xFF222222)),
-                modifier = Modifier.fillMaxWidth())
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = {
-                if (girilenKilit == kilitSifre) { kilitli = false; girilenKilit = "" }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Kilidi Aç") }
-        }
-        return
-    }
-
     if (ayarlarAcik) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            YerelYaziBoyutu provides yaziBoyutu) {
         Column(modifier = modifier.fillMaxSize()
             .background(if (geceModu) Color.Black else Color.White)) {
             Row(modifier = Modifier.fillMaxWidth()
@@ -700,7 +1978,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text(when (ayarKategori) {
                     "gorunum" -> "Görünüm Ayarları"
                     "gizlilik" -> "Gizlilik Ayarları"
-                    "bildirim" -> "Bildirim Ayarları"
                     "irc" -> "IRC Ayarları"
                     else -> "Ayarlar"
                 }, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -712,13 +1989,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         "irc" to "💬  IRC Ayarları",
                         "cikis" to "🚪  Çıkış").forEach { (anahtar, baslik) ->
                         item {
-                            Text(baslik, fontSize = 19.sp,
+                            Text(baslik, fontSize = (yaziBoyutu + 6).sp,
                                 color = if (geceModu) Color.White else Color.Black,
                                 modifier = Modifier.fillMaxWidth()
                                     .clickable {
                                         if (anahtar == "cikis") {
                                             radyoKapat()
+                                            bildirimleriTemizle()
                                             client.cikisYap()
+                                            BaglantiYasamDongusu.hepsiniDurdur(context)
                                             (context as? Activity)?.finishAffinity()
                                         } else ayarKategori = anahtar
                                     }
@@ -732,16 +2011,40 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         kilitAcik = it
                         prefs.edit().putBoolean("kilitAcik", it).apply()
                         ikonNotYeriYap(it || geceModu)
+                        if (it && kilitSifre.isBlank()) {
+                            // Sifresiz kilit devreye girmez; kullanici
+                            // korundugunu sanmasin.
+                            Toast.makeText(context,
+                                "Kilit şifresi yok; şifre belirlemeden " +
+                                "uygulama kilidi çalışmaz.",
+                                Toast.LENGTH_LONG).show()
+                        }
                     } }
-                    item { AyarAlan("Kilit şifresi (yeni)", yeniKilit, geceModu) { yeniKilit = it } }
+                    if (kilitAcik && kilitSifre.isBlank()) {
+                        item { Text(
+                            "Kilit şifresi yok; şifre belirlemeden " +
+                            "uygulama kilidi çalışmaz, uygulama " +
+                            "şifresiz açılır.",
+                            fontSize = (yaziBoyutu + 1).sp,
+                            color = Color(0xFFC62828),
+                            modifier = Modifier.padding(vertical = 4.dp)) }
+                    }
+                    item { AyarAlan("Kilit şifresi (yeni)", yeniKilit, geceModu, sifre = true) { yeniKilit = it } }
                     item { Button(onClick = {
                         if (yeniKilit.isNotBlank()) {
-                            kilitSifre = yeniKilit
-                            kilitAcik = true
-                            prefs.edit().putString("kilitSifre", Guvenlik.sifrele(yeniKilit))
-                                .putBoolean("kilitAcik", true).apply()
-                            ikonNotYeriYap(true)
-                            yeniKilit = ""
+                            val sifreli = Guvenlik.sifrele(yeniKilit)
+                            if (sifreli == null) {
+                                Toast.makeText(context,
+                                    "Şifre güvenli kaydedilemedi; düz metin olarak da saklanmadı.",
+                                    Toast.LENGTH_LONG).show()
+                            } else {
+                                kilitSifre = yeniKilit
+                                kilitAcik = true
+                                prefs.edit().putString("kilitSifre", sifreli)
+                                    .putBoolean("kilitAcik", true).apply()
+                                ikonNotYeriYap(true)
+                                yeniKilit = ""
+                            }
                         }
                     }) { Text("Şifreyi Kaydet") } }
                     item { AyarBaslik("Bildirimler") }
@@ -753,29 +2056,86 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             nm.cancelAll()
                         }
                     } }
-                    item { AyarAnahtar("Titreşim", titresim, geceModu) { titresim = it } }
+                    item { AyarAnahtar("Titreşim", titresim, geceModu) {
+                        titresim = it
+                        prefs.edit().putBoolean("titresim", it).apply()
+                    } }
                 }
                 if (ayarKategori == "irc") {
                 item { AyarBaslik("Takma isim") }
                 item { AyarAlan("Takma isim", nick, geceModu) { nick = it } }
+                item { AyarAlan("Yedek nick (nick doluysa)", yedekNick, geceModu) { yedekNick = it } }
+                item { AyarAnahtar("Nick boşalınca geri al", nickGeriAlAcik, geceModu) {
+                    nickGeriAlAcik = it
+                    prefs.edit().putBoolean("nickGeriAl", it).apply()
+                } }
+                item { AyarBaslik("Notify listesi") }
+                item { AyarAlan("Takip edilecek nickler (virgülle)", notifyNickler, geceModu) {
+                    notifyNickler = it
+                } }
+                item { Text("Bu nickler çevrimiçi olunca haber verilir.",
+                    fontSize = (yaziBoyutu + 1).sp, color = Color.Gray,
+                    modifier = Modifier.padding(vertical = 4.dp)) }
+                item { AyarAnahtar("Kick olunca kanala geri gir", kickGeriGirAcik, geceModu) {
+                    kickGeriGirAcik = it
+                    prefs.edit().putBoolean("kickGeriGir", it).apply()
+                } }
+                item { AyarBaslik("Otomatik away") }
+                item { AyarAnahtar("Otomatik away açık", otoAwayAcik, geceModu) {
+                    otoAwayAcik = it
+                    prefs.edit().putBoolean("otoAway", it).apply()
+                } }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Text("Away süresi: $otoAwayDakika dakika", modifier = Modifier.weight(1f),
+                            color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 4).sp)
+                        listOf(5, 10, 15, 30).forEach { dk ->
+                            TextButton(onClick = {
+                                otoAwayDakika = dk
+                                prefs.edit().putInt("otoAwayDakika", dk).apply()
+                            }) {
+                                Text("$dk", fontWeight = if (otoAwayDakika == dk)
+                                    FontWeight.Bold else FontWeight.Normal,
+                                    color = if (otoAwayDakika == dk) Pembe
+                                        else if (geceModu) Color.White else Color.Black)
+                            }
+                        }
+                    }
+                }
                 item { AyarBaslik("Sunucular") }
                 item { AyarAlan("Adres", sunucuAdres, geceModu) { sunucuAdres = it } }
                 item { AyarAlan("Port", sunucuPort, geceModu) { sunucuPort = it.filter { c -> c.isDigit() } } }
-                item { AyarAlan("Şifre (sunucu)", sunucuSifre, geceModu) { sunucuSifre = it } }
-                item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan, geceModu) { sslKullan = it } }
+                item { AyarAlan("Şifre (sunucu)", sunucuSifre, geceModu, sifre = true) { sunucuSifre = it } }
+                item { AyarAnahtar("Güvenli bağlantı (SSL)", sslKullan, geceModu) {
+                    sslKullan = it
+                    // Varsayilan port cifti kendiliginden degissin;
+                    // kullanicinin elle yazdigi ozel port ezilmez.
+                    if (it && (sunucuPort == "6667" || sunucuPort.isBlank()))
+                        sunucuPort = "6697"
+                    else if (!it && (sunucuPort == "6697" || sunucuPort.isBlank()))
+                        sunucuPort = "6667"
+                } }
                 item { AyarBaslik("Kimlik doğrulama") }
-                item { AyarAlan("NickServ şifresi", nickServSifre, geceModu) { nickServSifre = it } }
-                item { AyarAlan("Oper şifresi", operSifre, geceModu) { operSifre = it } }
-                item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar, geceModu) { ozelKomutlar = it } }
+                item { AyarAlan("NickServ şifresi", nickServSifre, geceModu, sifre = true) { nickServSifre = it } }
+                item { AyarAlan("Oper şifresi", operSifre, geceModu, sifre = true) { operSifre = it } }
+                item { AyarAlan("Özel IRC komutları (satır satır)", ozelKomutlar, geceModu,
+                        cokSatirli = true) { ozelKomutlar = it } }
                 item { AyarBaslik("Kanallar") }
                 item { AyarAlan("Otomatik girilecek kanallar (virgülle)", otoKanallar, geceModu) { otoKanallar = it } }
                 item { AyarBaslik("IRC") }
-                item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster, geceModu) { girisCikisGoster = it } }
-                item { AyarAnahtar("Zaman damgası göster", saatGoster, geceModu) { saatGoster = it } }
+                item { AyarAnahtar("Giriş, ayrılma ve çıkış mesajlarını göster", girisCikisGoster, geceModu) {
+                    girisCikisGoster = it
+                    prefs.edit().putBoolean("girisCikisGoster", it).apply()
+                } }
+                item { AyarAnahtar("Zaman damgası göster", saatGoster, geceModu) {
+                    saatGoster = it
+                    prefs.edit().putBoolean("saatGoster", it).apply()
+                } }
                 }
                 if (ayarKategori == "gorunum") {
                 item { AyarBaslik("Görünüm") }
-                item { Text("Renk teması", fontSize = 17.sp,
+                item { Text("Renk teması", fontSize = (yaziBoyutu + 4).sp,
                     color = if (geceModu) Color.White else Color.Black,
                     modifier = Modifier.padding(vertical = 8.dp)) }
                 item {
@@ -795,30 +2155,28 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                         Text("Gece modu (gizli, bildirimsiz)", modifier = Modifier.weight(1f),
-                            color = if (geceModu) Color.White else Color.Black, fontSize = 17.sp)
+                            color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 4).sp)
                         Switch(checked = geceModu, onCheckedChange = { acik ->
-                            geceModu = acik
-                            prefs.edit().putBoolean("gece", acik).apply()
-                            val pm2 = context.packageManager
-                            pm2.setComponentEnabledSetting(
-                                ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
-                                if (acik) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                                PackageManager.DONT_KILL_APP)
-                            pm2.setComponentEnabledSetting(
-                                ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
-                                if (acik) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                                else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                                PackageManager.DONT_KILL_APP)
+                            geceModuDegistir(acik)
                         })
                     }
                 }
-                item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik, geceModu) { kullanicilarAcik = it } }
+                if (geceModu && kilitSifre.isBlank()) {
+                    item { Text(
+                        "Kilit şifresi yok; gece modunda uygulama şifresiz açılır. " +
+                        "Gizlilik ayarlarından kilit şifresi belirleyin.",
+                        fontSize = (yaziBoyutu + 1).sp, color = Color(0xFFC62828),
+                        modifier = Modifier.padding(vertical = 4.dp)) }
+                }
+                item { AyarAnahtar("Kullanıcı listesi açık", kullanicilarAcik, geceModu) {
+                    kullanicilarAcik = it
+                    prefs.edit().putBoolean("kullanicilarAcik", it).apply()
+                } }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                         Text("Yazı tipi boyutu: $yaziBoyutu", modifier = Modifier.weight(1f),
-                            color = if (geceModu) Color.White else Color.Black, fontSize = 17.sp)
+                            color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 4).sp)
                         TextButton(onClick = { if (yaziBoyutu > 10) { yaziBoyutu--; prefs.edit().putInt("yaziBoyutu", yaziBoyutu).apply() } }) { Text("A-") }
                         TextButton(onClick = { if (yaziBoyutu < 22) { yaziBoyutu++; prefs.edit().putInt("yaziBoyutu", yaziBoyutu).apply() } }) { Text("A+") }
                     }
@@ -827,50 +2185,67 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item { AyarAnahtar("Kanal logları", kanalLoglari, geceModu) {
                     kanalLoglari = it
                     prefs.edit().putBoolean("kanalLoglari", it).apply()
+                    // Kapatilinca eski kanal loglari silinir.
+                    if (!it) client.logTurunuSil("kanal")
                 } }
                 item { AyarAnahtar("Özel mesaj logları", ozelLoglari, geceModu) {
                     ozelLoglari = it
                     prefs.edit().putBoolean("ozelLoglari", it).apply()
+                    if (!it) client.logTurunuSil("ozel")
                 } }
+                item { AyarAnahtar("Sunucu logları", sunucuLoglari, geceModu) {
+                    sunucuLoglari = it
+                    prefs.edit().putBoolean("sunucuLoglari", it).apply()
+                    if (!it) client.logTurunuSil("sunucu")
+                } }
+                item {
+                    TextButton(onClick = {
+                        client.loglariTazele()
+                        seciliLog = null
+                        loglarAcik = true
+                    }) { Text("📜 Logları gör", fontSize = (yaziBoyutu + 4).sp) }
                 }
-                if (ayarKategori == "gizlilik2") {
-                item { AyarBaslik("Bildirimler") }
-                item { AyarAnahtar("Bildirimler açık", bildirimlerAcik, geceModu) {
-                    bildirimlerAcik = it
-                    prefs.edit().putBoolean("bildirimler", it).apply()
-                    if (!it) {
-                        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                        nm.cancelAll()
-                    }
-                } }
-                item { AyarAnahtar("Titreşim", titresim, geceModu) { titresim = it } }
                 }
                 if (ayarKategori == "irc") {
                 item { AyarBaslik("Ağ") }
-                item { Text("Otomatik yeniden bağlanma açık", fontSize = 17.sp,
+                item { Text("Otomatik yeniden bağlanma açık", fontSize = (yaziBoyutu + 4).sp,
                     color = if (geceModu) Color.White else Color.Black,
                     modifier = Modifier.padding(vertical = 10.dp)) }
                 item { AyarBaslik("Dosya transferi") }
-                item { Text("Henüz desteklenmiyor", fontSize = 17.sp, color = Color.Gray,
+                item { Text("Henüz desteklenmiyor", fontSize = (yaziBoyutu + 4).sp, color = Color.Gray,
                     modifier = Modifier.padding(vertical = 10.dp)) }
                 }
             }
+        }
         }
         return
     }
 
     if (sunucuDialog) {
         AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
             onDismissRequest = { sunucuDialog = false },
             title = { Text("Sunucu adresi") },
             text = {
                 OutlinedTextField(value = girilenSunucu, onValueChange = { girilenSunucu = it },
+                        colors = diyalogAlanRenkleri(geceModu),
                     singleLine = true, modifier = Modifier.fillMaxWidth())
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (girilenSunucu.isNotBlank()) sunucuAdres = girilenSunucu.trim()
-                    sunucuDialog = false
+                    val hedef = girilenSunucu.trim()
+                    if (hedef.isBlank()) {
+                        Toast.makeText(context, "Sunucu adresini yazın",
+                            Toast.LENGTH_SHORT).show()
+                    } else {
+                        // Kayitli ana adres ezilmez: sifrelerin hangi
+                        // sunucuya gidecegi buna gore belli olur.
+                        geciciSunucu = hedef
+                        sunucuDialog = false
+                        baglanmayaBasla(hedef)
+                    }
                 }) { Text("BAĞLAN") }
             },
             dismissButton = {
@@ -891,20 +2266,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f))
                 Text(if (geceModu) "☀" else "🌙", color = Color.White, fontSize = 22.sp,
                     modifier = Modifier.clickable {
-                        val acik = !geceModu
-                        geceModu = acik
-                        prefs.edit().putBoolean("gece", acik).apply()
-                        val pm2 = context.packageManager
-                        pm2.setComponentEnabledSetting(
-                            ComponentName(context, "com.example.ircstemci.GeceSimgesi"),
-                            if (acik) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                            PackageManager.DONT_KILL_APP)
-                        pm2.setComponentEnabledSetting(
-                            ComponentName(context, "com.example.ircstemci.GunduzSimgesi"),
-                            if (acik) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                            else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                            PackageManager.DONT_KILL_APP)
+                        geceModuDegistir(!geceModu)
                     }.padding(horizontal = 10.dp))
                 Text("⚙", color = Color.White, fontSize = 24.sp,
                     modifier = Modifier.clickable { ayarKategori = "secim"; ayarlarAcik = true }.padding(horizontal = 6.dp))
@@ -930,50 +2292,29 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp))
             Spacer(modifier = Modifier.height(16.dp))
             Button(
-                onClick = {
-                    if (nick.isNotBlank()) {
-                        aktifPencere = "Sunucu"
-                        if (!geceModu && Build.VERSION.SDK_INT >= 33) {
-                            (context as? Activity)?.requestPermissions(
-                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
-                            )
-                        }
-                        client.baglan(
-                            host = sunucuAdres.ifBlank { DostYeriVarsayilan.HOST },
-                            port = sunucuPort.toIntOrNull() ?: 6667,
-                            nick = nick,
-                            ilkKanal = otoKanallar,
-                            useTls = sslKullan,
-                            sunucuSifresi = sunucuSifre,
-                            nickServSifresi = nickServSifre,
-                            ozelKomutlar = ozelKomutlar,
-                            operSifresi = operSifre
-                        )
-                        girisEkrani = false
-                        if (!geceModu) {
-                            try {
-                                val servis = android.content.Intent(context, BaglantiServisi::class.java)
-                                if (android.os.Build.VERSION.SDK_INT >= 26)
-                                    context.startForegroundService(servis)
-                                else context.startService(servis)
-                            } catch (_: Exception) { }
-                        }
-                        radyoAc()
-                    }
-                },
+                onClick = { baglanmayaBasla(
+                    geciciSunucu.ifBlank { sunucuAdres }) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
             Text(durum, style = MaterialTheme.typography.bodyMedium, color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
+            if (radyoCaliyor || radyoYukleniyor) {
+                // Giris ekraninda da radyo durdurulabilsin.
+                TextButton(onClick = { radyoKapat() }) {
+                    Text(if (radyoYukleniyor) "Radyo Yükleniyor... (iptal)"
+                         else "Radyo Kapat",
+                        fontSize = (yaziBoyutu + 3).sp, color = temaRengi)
+                }
+            }
             Spacer(modifier = Modifier.height(24.dp))
-            Text("Farklı bir sunucuya bağlan", fontSize = 17.sp, color = temaRengi,
+            Text("Farklı bir sunucuya bağlan", fontSize = (yaziBoyutu + 4).sp, color = temaRengi,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { girilenSunucu = ""; sunucuDialog = true }
                     .padding(vertical = 8.dp))
-            if (!sunucuAdres.contains("dostyeri", true)) {
-                Text("Seçilen sunucu: $sunucuAdres", fontSize = 15.sp, color = Color.Gray)
+            if (geciciSunucu.isNotBlank()) {
+                Text("Seçilen sunucu: $geciciSunucu", fontSize = 15.sp, color = Color.Gray)
                 Text("DostYeri.Org'a dön", fontSize = 15.sp, color = temaRengi,
-                    modifier = Modifier.clickable { sunucuAdres = DostYeriVarsayilan.HOST }
+                    modifier = Modifier.clickable { geciciSunucu = "" }
                         .padding(vertical = 4.dp))
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -1014,38 +2355,82 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             Box {
                 Text("⋮", color = Color.White, fontSize = 26.sp,
                     modifier = Modifier.clickable { menuAcik = true }.padding(horizontal = 12.dp, vertical = 6.dp))
-                DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
-                    DropdownMenuItem(text = { Text(if (radyoCaliyor) "Radyo Kapat" else "Radyo Aç") }, onClick = {
-                        if (radyoCaliyor) radyoKapat() else radyoAc(); menuAcik = false
+                DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false },
+                        containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White) {
+                    DropdownMenuItem(text = { Text(when {
+                            radyoYukleniyor -> "Radyo Yükleniyor... (iptal)"
+                            radyoCaliyor -> "Radyo Kapat"
+                            else -> "Radyo Aç"
+                        }, color = if (geceModu) Color.White else Color.Black,
+                        fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        if (radyoCaliyor || radyoYukleniyor) radyoKapat() else radyoAc(); menuAcik = false
                     })
-                    if (radyoCaliyor) {
+                    if (radyoCaliyor || radyoYukleniyor) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text("🔊 Radyo sesi", fontSize = 14.sp)
+                            Text("🔊 Radyo sesi", color = if (geceModu) Color.White else Color.Black,
+                                fontSize = (yaziBoyutu + 1).sp)
                             Slider(value = radyoSes, onValueChange = {
                                 radyoSes = it
-                                try { radyoPlayer?.setVolume(it, it) } catch (_: Exception) { }
+                                prefs.edit().putFloat("radyoSes", it).apply()
+                                try {
+                                    (RadyoTutucu.player ?: radyoPlayer)
+                                        ?.setVolume(it, it)
+                                } catch (_: Exception) { }
                             }, modifier = Modifier.width(200.dp))
                         }
                     }
-                    DropdownMenuItem(text = { Text("Kullanıcılar") }, onClick = {
-                        kullanicilarAcik = !kullanicilarAcik; menuAcik = false
+                    DropdownMenuItem(text = { Text("Kullanıcılar", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        kullanicilarAcik = !kullanicilarAcik
+                        prefs.edit().putBoolean("kullanicilarAcik", kullanicilarAcik).apply()
+                        menuAcik = false
                     })
-                    DropdownMenuItem(text = { Text("Pencereler") }, onClick = {
+                    DropdownMenuItem(text = { Text("Pencereler", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         pencerelerAcik = true; menuAcik = false
                     })
-                    DropdownMenuItem(text = { Text("Tüm Bağlantıları Kes") }, onClick = {
-                        client.baglantiyiKes(); girisEkrani = true; menuAcik = false
+                    DropdownMenuItem(text = { Text("Kanallar", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        menuAcik = false
+                        kanalArama = ""
+                        kanallarAcik = true
+                        client.kanalListesiIste()
                     })
-                    DropdownMenuItem(text = { Text("Ayarlar") }, onClick = {
+                    DropdownMenuItem(text = { Text("Ara", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        menuAcik = false
+                        aramaMetni = ""
+                        aramaAcik = true
+                    })
+                    if (aktifPencere.startsWith("#") || aktifPencere.startsWith("&")) {
+                        DropdownMenuItem(text = { Text("Kanal ayarları", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                            menuAcik = false
+                            modSifre = ""
+                            modLimit = ""
+                            kanalAyarlariAcik = true
+                            client.kanalModlariIste(aktifPencere)
+                        })
+                        DropdownMenuItem(text = { Text("Ban listesi", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                            menuAcik = false
+                            banListesiAcik = true
+                            client.banListesiIste(aktifPencere)
+                        })
+                    }
+                    DropdownMenuItem(text = { Text("Tüm Bağlantıları Kes", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        radyoKapat()
+                        bildirimleriTemizle()
+                        client.baglantiyiKes()
+                        BaglantiYasamDongusu.hepsiniDurdur(context)
+                        girisEkrani = true; menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Ayarlar", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         ayarKategori = "secim"; ayarlarAcik = true; menuAcik = false
                     })
-                    DropdownMenuItem(text = { Text("Hakkında...") }, onClick = {
+                    DropdownMenuItem(text = { Text("Hakkında...", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         hakkindaAcik = true; menuAcik = false
                     })
-                    DropdownMenuItem(text = { Text("Çıkış") }, onClick = {
+                    DropdownMenuItem(text = { Text("Çıkış", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         menuAcik = false
                         radyoKapat()
+                        bildirimleriTemizle()
                         client.cikisYap()
+                        BaglantiYasamDongusu.hepsiniDurdur(context)
                         (context as? Activity)?.finishAffinity()
                     })
                 }
@@ -1104,24 +2489,37 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     val sethSekmesi = pencere.equals("Seth", ignoreCase = true)
                     // Ozel penceresi olan halfop (%) kullaniciya sekmede
                     // sari [SM] eki (herhangi bir kanalda % ise).
-                    val smSekmesi = !pencere.startsWith("#") &&
-                        !pencere.startsWith("&") && pencere != "Sunucu" &&
-                        pencere.lowercase() in tumHalfopNickler
+                    val ozelSekme = !pencere.startsWith("#") &&
+                        !pencere.startsWith("&") && pencere != "Sunucu"
+                    val (smSekmesi, djSekmesi) = if (ozelSekme)
+                        ekSecimi(pencere,
+                            pencere.lowercase() in tumHalfopNickler,
+                            pencere.lowercase() in radyoOpNickler)
+                    else false to false
+                    // Ozel penceresi olan radyo op'una sekmede 🎧 eki
+                    // (#Radyo'da op ise; [SM] ile ayni kapsam).
                     Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(pencere, fontWeight = FontWeight.Bold,
-                        fontSize = if (sethSekmesi) 18.sp else 16.sp,
+                        fontSize = if (sethSekmesi) (yaziBoyutu + 5).sp else (yaziBoyutu + 3).sp,
                         fontFamily = if (sethSekmesi) FontFamily.Cursive else null,
                         fontStyle = if (sethSekmesi) FontStyle.Italic else null,
+                        // Sekme renkleri: nick mention yesil, yeni mesaj
+                        // (kanal/ozel) belirgin kirmizi, sadece giris/cikis
+                        // amber, yazi yoksa beyaz (Seth altin egik).
                         color = when {
                                 vurgulu.contains(pencere) -> Color(0xFF76FF03)
-                                okunmamis.contains(pencere) -> Color(0xFFBCAAA4)
+                                okunmamis.contains(pencere) ->
+                                    if (geceModu) Color(0xFFFF5252) else Color(0xFFFF1744)
                                 girisler.contains(pencere) -> Color(0xFFFFC107)
                                 sethSekmesi -> Color(0xFFFFD778)
                                 else -> Color.White
                             })
                     if (smSekmesi) {
-                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 1).sp,
                             color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFFFD54F))
+                    }
+                    if (djSekmesi) {
+                        Text("🎧", fontSize = (yaziBoyutu + 1).sp)
                     }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1252,13 +2650,13 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         .offset { IntOffset((kayma + if (kayma < 0) mesajAlaniGenisligi else -mesajAlaniGenisligi).toInt(), 0) }
                         .background(if (geceModu) Color(0xFF1A1A1A) else Color(0xFFF5F5F5))
                         .padding(horizontal = 8.dp)) {
-                        Text(komsu, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                        Text(komsu, fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu + 3).sp,
                             color = if (geceModu) Color.White else Color.Black,
                             modifier = Modifier.align(Alignment.TopStart).padding(vertical = 4.dp))
                         Column(modifier = Modifier.align(Alignment.BottomStart)
                             .padding(bottom = 4.dp)) {
                             pencereMesajlari[komsu].orEmpty().takeLast(40).forEach { satir ->
-                                Text(mesajMetni(satir, saatGoster, nick, gmNickleri(komsu), geceModu), fontSize = yaziBoyutu.sp,
+                                Text(mesajMetni(satir, saatGoster, gecerliNick, gmNickleri(komsu), geceModu, djNickleri(komsu)), fontSize = yaziBoyutu.sp,
                                     color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                             }
@@ -1287,7 +2685,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp)
             ) {
                 items(aktifMesajlar) { satir ->
-                    Text(mesajMetni(satir, saatGoster, nick, aktifGmNickler, geceModu), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(mesajMetni(satir, saatGoster, gecerliNick, aktifGmNickler, geceModu, aktifDjNickler), fontSize = yaziBoyutu.sp, color = if (geceModu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1296,6 +2694,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             })
                             .padding(vertical = 2.dp))
                 }
+            }
+            if (aktifMesajlar.isEmpty() &&
+                !aktifPencere.equals("Seth", ignoreCase = true)) {
+                Text("Henüz mesaj yok", color = Color.Gray,
+                    fontSize = (yaziBoyutu + 2).sp,
+                    modifier = Modifier.align(Alignment.Center))
             }
             }
             }
@@ -1321,26 +2725,38 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         // Seth: kirmizi, egik/cursive, kalin (prefix korunur)
                         val sethUye = uye.trimStart('~', '&', '@', '%', '+')
                             .equals("Seth", ignoreCase = true)
-                        // Halfop (%) kullanicilara sari [SM] etiketi
+                        // Halfop (%) kullanicilara sari [SM] etiketi;
+                        // #Radyo'da op (@ ve ustu) olanlara kulaklik 🎧
+                        // eki HER kanalin listesinde. Ikisi de varsa
+                        // sadece son alinan yetkinin eki gorunur.
+                        val uyeNick = uye.trimStart('~', '&', '@', '%', '+')
+                        val (uyeSm, uyeDj) = ekSecimi(uyeNick,
+                            halfopMu(uye),
+                            uyeNick.lowercase() in radyoOpNickler)
                         val uyeMetni = buildAnnotatedString {
                             append(uye)
-                            if (uye.startsWith("%")) {
+                            if (uyeSm) {
                                 withStyle(SpanStyle(
                                     color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFD4A017),
                                     fontWeight = FontWeight.Bold)) { append("[SM]") }
                             }
+                            if (uyeDj) {
+                                withStyle(SpanStyle(
+                                    color = if (geceModu) Color(0xFFF48FB1) else Color(0xFF8E24AA),
+                                    fontWeight = FontWeight.Bold)) { append("🎧") }
+                            }
                         }
-                        Text(uyeMetni, fontSize = if (sethUye) 18.sp else 16.sp,
+                        Text(uyeMetni, fontSize = if (sethUye) (yaziBoyutu + 5).sp else (yaziBoyutu + 3).sp,
                             fontFamily = if (sethUye) FontFamily.Cursive else null,
                             fontStyle = if (sethUye) FontStyle.Italic else null,
                             fontWeight = if (sethUye ||
-                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@"))
+                                radyoOpMu(uye))
                                 FontWeight.ExtraBold else FontWeight.Normal,
                             color = when {
                                 sethUye -> if (geceModu) Color(0xFFFF8A80) else Color(0xFFB71C1C)
-                                uye.startsWith("~") || uye.startsWith("&") || uye.startsWith("@") -> if (geceModu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
-                                uye.startsWith("%") -> if (geceModu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
-                                uye.startsWith("+") -> if (geceModu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
+                                radyoOpMu(uye) -> if (geceModu) Color(0xFFFF8A80) else Color(0xFF8B3A3A)
+                                halfopMu(uye) -> if (geceModu) Color(0xFF90CAF9) else Color(0xFF2F4F6F)
+                                '+' in onEkler(uye) -> if (geceModu) Color(0xFFA5D6A7) else Color(0xFF4E7A51)
                                 else -> if (geceModu) Color.White else Color.Black
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1361,7 +2777,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.clickable { hazirAcik = true }.padding(6.dp))
         }
         if (emojiAcik) {
-            AlertDialog(onDismissRequest = { emojiAcik = false },
+            AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { emojiAcik = false },
                 title = { Text("İfadeler") },
                 text = {
                     LazyColumn {
@@ -1370,8 +2789,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             Row {
                                 sira.forEach { e ->
                                     Text(e, fontSize = 28.sp, modifier = Modifier.clickable {
-                                        val yeni = yazilanMesaj.text + e
-                                        yazilanMesaj = TextFieldValue(yeni, TextRange(yeni.length))
+                                        val bas = yazilanMesaj.selection.start
+                                            .coerceIn(0, yazilanMesaj.text.length)
+                                        val son = yazilanMesaj.selection.end
+                                            .coerceIn(bas, yazilanMesaj.text.length)
+                                        val yeni = yazilanMesaj.text.substring(0, bas) + e +
+                                            yazilanMesaj.text.substring(son)
+                                        yazilanMesaj = TextFieldValue(yeni,
+                                            TextRange(bas + e.length))
                                         emojiAcik = false
                                     }.padding(6.dp))
                                 }
@@ -1382,30 +2807,77 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 confirmButton = { TextButton(onClick = { emojiAcik = false }) { Text("KAPAT") } })
         }
         if (hazirAcik) {
-            AlertDialog(onDismissRequest = { hazirAcik = false },
+            AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { hazirAcik = false },
                 title = { Text("⚡ Hazır Mesajlar") },
                 text = {
-                    LazyColumn {
-                        val hazirlar = listOf(
-                            "Günaydın herkese, güzel bir gün olsun!",
-                            "İyi akşamlar herkese!",
-                            "İyi geceler, keyifli sohbetler!",
-                            "Hoş geldin, sefalar getirdin :)",
-                            "Merhabalar, aranıza yeni katıldım :)",
-                            "Herkese kucak dolusu selamlar!",
-                            "Nasılsınız, keyifler nasıl?",
-                            "Ellerine sağlık, çok güzel olmuş!",
-                            "Teşekkür ederim :)")
-                        items(hazirlar) { h ->
-                            Text(h, fontSize = 16.sp, modifier = Modifier.fillMaxWidth()
-                                .clickable {
-                                    client.mesajVeyaKomutGonder(aktifPencere, h)
-                                    hazirAcik = false
-                                }.padding(vertical = 10.dp))
+                    Column {
+                        Text("Dokununca yazı alanına gelir; göndermek için ➤ basın.",
+                            fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (hazirMesajlar.isEmpty()) {
+                            Text("Hazır mesaj yok, aşağıdan ekleyebilirsiniz.",
+                                fontSize = (yaziBoyutu + 2).sp, color = Color.Gray)
+                        }
+                        LazyColumn(modifier = Modifier.height(320.dp)) {
+                            items(hazirMesajlar) { h ->
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(h, fontSize = (yaziBoyutu + 3).sp,
+                                        modifier = Modifier.weight(1f)
+                                            .clickable {
+                                                yazilanMesaj = TextFieldValue(h,
+                                                    TextRange(h.length))
+                                                hazirAcik = false
+                                            }.padding(vertical = 10.dp))
+                                    Text("✕", fontSize = (yaziBoyutu + 4).sp,
+                                        color = Color(0xFFC62828),
+                                        modifier = Modifier.clickable {
+                                            hazirSilOnay = h
+                                        }.padding(horizontal = 10.dp, vertical = 10.dp))
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = yeniHazirMesaj,
+                                colors = diyalogAlanRenkleri(geceModu),
+                                onValueChange = { yeniHazirMesaj = it },
+                                placeholder = { Text("Yeni hazır mesaj") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                val yeni = yeniHazirMesaj.trim()
+                                if (yeni.isNotBlank() && yeni !in hazirMesajlar) {
+                                    hazirMesajlariKaydet(hazirMesajlar + yeni)
+                                }
+                                yeniHazirMesaj = ""
+                            }) { Text("Ekle") }
                         }
                     }
                 },
                 confirmButton = { TextButton(onClick = { hazirAcik = false }) { Text("KAPAT") } })
+        }
+        if (hazirSilOnay != null) {
+            val silinecekHazir = hazirSilOnay!!
+            AlertDialog(
+                containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+                titleContentColor = if (geceModu) Color.White else Color.Black,
+                textContentColor = if (geceModu) Color.White else Color.Black,
+                onDismissRequest = { hazirSilOnay = null },
+                title = { Text("Hazır mesaj silinsin mi?") },
+                text = { Text("\"$silinecekHazir\" silinecek.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        hazirMesajlariKaydet(hazirMesajlar - silinecekHazir)
+                        hazirSilOnay = null
+                    }) { Text("Sil", color = Color(0xFFC62828)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { hazirSilOnay = null }) { Text("Vazgeç") }
+                })
         }
         // Mesaj girişi
         Row(
@@ -1437,7 +2909,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart) {
                 if (yazilanMesaj.text.isEmpty()) {
-                    Text("Bir mesaj girin", fontSize = 15.sp,
+                    Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
                 }
                 androidx.compose.foundation.text.BasicTextField(
@@ -1445,7 +2917,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     onValueChange = { yazilanMesaj = it; tabSira = 0 },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 15.sp,
+                        fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color.White else Color.Black),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(
                         if (geceModu) Color.White else Color.Black),
@@ -1456,9 +2928,13 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     .padding(horizontal = 8.dp, vertical = 8.dp))
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
+                    // Bos mesaj (renk kodu olsa bile) gonderilmez;
+                    // komutlara renk kodu eklenmez.
+                    if (yazilanMesaj.text.isNotBlank()) {
                     val on = seciliOnRenk
                     val arka = seciliArkaRenk
-                    val renkKodu = when {
+                    val renkKodu = if (yazilanMesaj.text.trim()
+                            .startsWith("/")) "" else when {
                         on != null && arka != null ->
                             "\u0003" + on.toString().padStart(2, '0') + "," +
                                 arka.toString().padStart(2, '0')
@@ -1468,6 +2944,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                     client.mesajVeyaKomutGonder(aktifPencere, renkKodu + yazilanMesaj.text)
                     yazilanMesaj = TextFieldValue("")
+                    }
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
     }
