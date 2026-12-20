@@ -3927,10 +3927,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     TextButton(onClick = { hazirSilOnay = null }) { Text("Vazgeç") }
                 })
         }
-        // Mesaj girişi (alt bosluk yok: klavyeye yapisik durur)
+        // Mesaj girişi: klavye acikken birkac milim yukarida durur,
+        // gonderme tusu ve kutunun alti klavyenin altinda kalmaz
+        // (Ali'nin fotografi, 2026-12-20). Klavye kapaliyken alt
+        // bosluk yok.
         Row(
             modifier = Modifier.fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 0.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 6.dp,
+                    bottom = if (klavyeAcik) 24.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("🔍", fontSize = 22.sp,
