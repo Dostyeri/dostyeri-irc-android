@@ -3377,9 +3377,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(kayma2.toInt(), 0) })
             }
         }
-        // Kaydirma yonu ve komsu pencere: komsu onizlemesi kullanici
-        // listesi dahil tum ekran genisliginde cizilir, boylece
-        // kullanici listesi de ekranla beraber kayar.
+        // Kaydirma yonu ve komsu pencere. Gecis (parmak surukleme +
+        // tamamlama/geri donme animasyonu) surerken kullanici
+        // bolumu kapatilir: sayfalar tam ve sabit genislikte kayar,
+        // yazilar gecis boyunca yeniden dizilmez, iki kanal ic ice
+        // gorunmez (Ali, 2026-12-20: AndroIRC gibi temiz gecis).
+        // derivedStateOf: kayma her karede degisse de bu deger
+        // sadece gecis baslayip biterken degisir, ekran her karede
+        // yeniden kurulmaz.
+        val gecisSuruyor by remember {
+            derivedStateOf { kayma != 0f }
+        }
         val kaymaYonu by remember {
             derivedStateOf {
                 when {
@@ -3415,9 +3423,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             gm, sohbetKoyu, dj, tac, kalkan)
                     }
                 }
-                val komsuKullanicilar = if (komsu.startsWith("#") ||
-                    komsu.startsWith("&"))
-                    kanalKullanicilari[komsu].orEmpty() else emptyList()
+                // Komsu onizlemesinde kullanici listesi cizilmez;
+                // onizleme de tam genislik kayar.
                 Row(modifier = Modifier.fillMaxSize()
                     .graphicsLayer {
                         translationX = kayma +
@@ -3443,27 +3450,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             }
                         }
                     }
-                    if (kullaniciPaneliGorunur &&
-                        komsuKullanicilar.isNotEmpty()) {
-                        Box(modifier = Modifier.width(22.dp).fillMaxHeight()
-                            .background(if (geceModu) Color(0xFF333333)
-                                else Color(0xFFDDDDDD)),
-                            contentAlignment = Alignment.Center) {
-                            Text("⋮", fontSize = 22.sp, color = Color.Gray)
-                        }
-                        Column(modifier = Modifier
-                            .width(kullaniciGenislik.dp).fillMaxHeight()
-                            .background(kullaniciZemin).padding(6.dp)) {
-                            komsuKullanicilar.take(50).forEach { uye ->
-                                Text(uye, fontSize = (yaziBoyutu + 3).sp,
-                                    color = if (kullaniciKoyu) Color.White
-                                        else Color.Black,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(vertical = 8.dp,
-                                            horizontal = 4.dp))
-                            }
-                        }
-                    }
                 }
             }
         Row(modifier = Modifier.fillMaxSize()) {
@@ -3482,7 +3468,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         val baslangic = kayma
                         kaymaAnimasyonu?.cancel()
                         kaymaAnimasyonu = scope.launch {
-                            Animatable(baslangic).animateTo(0f, tween(250)) { kayma = value }
+                            Animatable(baslangic).animateTo(0f, tween(200)) { kayma = value }
                             kayma = 0f
                         }
                     }
@@ -3536,7 +3522,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 val bitis = if (hedef > sira) -genislik else genislik
                                 kaymaAnimasyonu?.cancel()
                                 kaymaAnimasyonu = scope.launch {
-                                    Animatable(baslangic).animateTo(bitis, tween(220)) { kayma = value }
+                                    Animatable(baslangic).animateTo(bitis, tween(180)) { kayma = value }
                                     kaydirmaIleGecis = true
                                     aktifPencere = pencereler[hedef]
                                     kayma = 0f
@@ -3672,7 +3658,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             // Boylece saga cekince liste tamamen kapanir, tercih
             // genisligi kaybolmaz. Panel mesaj alaninin disinda oldugu
             // icin bu surukleme pencere kaydirmayla cakismaz.
-            if ((kullaniciPaneliGorunur ||
+            // Gecis surerken panel cizilmez; mesaj alani tam
+            // genisligi alir. Gecis bitince (kayma 0 olunca) panel,
+            // tercih aciksa ve klavye kapaliysa eski genisligiyle
+            // kendiliginden geri gelir; tercih/kayitli genislik
+            // degismez. Klavye acikken gizli kalma aynen surer.
+            if (!gecisSuruyor && (kullaniciPaneliGorunur ||
                     kullaniciPanelGorselGenislik != null) &&
                 !klavyeAcik && aktifKullanicilar.isNotEmpty()) {
               val panelToplamGenislik = kullaniciGenislik + 22f
@@ -3844,7 +3835,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         // Kenar bolgesi mesaj alaninin ustundedir ve yatay suruklemeyi
         // tuketir; boylece pencere kaydirmayla cakismaz. Klavye
         // acikken ve kullanici listesi olmayan pencerede cikmaz.
-        if (!kullanicilarAcik && !klavyeAcik &&
+        if (!gecisSuruyor && !kullanicilarAcik && !klavyeAcik &&
             aktifKullanicilar.isNotEmpty()) {
             Box(modifier = Modifier.align(Alignment.CenterEnd)
                 .width(28.dp).fillMaxHeight()
