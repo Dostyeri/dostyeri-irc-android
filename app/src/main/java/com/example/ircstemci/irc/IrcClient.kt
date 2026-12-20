@@ -2355,7 +2355,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun privmsgGonder(hedef: String, metin: String,
                               eylem: Boolean = false) {
         val onKod = Regex(
-            "^([\u0003](\d{1,2}(,\d{1,2})?)?|" +
+            "^([\u0003](\\d{1,2}(,\\d{1,2})?)?|" +
             "[\u0002\u001D\u001F\u001E])+")
             .find(metin)?.value ?: ""
         // Sunucu satiri ":nick!ident@host PRIVMSG hedef :metin"
