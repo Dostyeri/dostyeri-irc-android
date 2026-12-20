@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -3074,10 +3073,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return
     }
 
-    // Klavye acilinca tum sohbet ekrani klavyenin ustune cekilir:
-    // mesaj girisi klavyeye yapisik durur, altinda kalmaz ve
-    // arada bosluk olmaz.
-    Column(modifier = modifier.fillMaxSize().imePadding()
+    // Klavye acilinca pencere zaten klavye kadar kuculur; mesaj
+    // girisi klavyenin hemen ustunde durur. Buraya ayrica
+    // imePadding eklenirse klavye yuksekligi ikinci kez sayilir
+    // ve giris ile klavye arasinda kocaman bos alan kalir
+    // (Ali'nin fotografi, 2026-12-20).
+    Column(modifier = modifier.fillMaxSize()
         .background(if (geceModu) Color.Black else Color.White)) {
         // Üst bar
         Row(
