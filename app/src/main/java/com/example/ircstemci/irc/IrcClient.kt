@@ -2302,6 +2302,82 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         scope.launch(Dispatchers.IO) { hamGonder("PRIVMSG NickServ :IDENTIFY $sifre") }
     }
 
+    // Uzun mesaj IRC 512 bayt satir sinirina takilip kesilmesin
+    // diye parcalara bolunur. Parca, mumkunse kelime sinirindan
+    // kesilir; tek kelime cok uzunsa karakter sinirindan (surrogate
+    // ciftleri bolunmeden) kesilir. Bayt hesabi UTF-8 uzerinden
+    // yapilir; windows-1254 giden satirlarda da guvenli tarafta
+    // kalinir. Satir sonu karakterleri bosluga cevrilir: yapistirilan
+    // cok satirli metin ikinci bir komuta donusemez.
+    private fun mesajParcala(metin: String, enCokBayt: Int): List<String> {
+        val temiz = metin.replace('\r', ' ').replace('\n', ' ')
+        if (temiz.toByteArray(Charsets.UTF_8).size <= enCokBayt)
+            return listOf(temiz)
+        val parcalar = mutableListOf<String>()
+        var kalan = temiz
+        while (kalan.isNotEmpty()) {
+            if (kalan.toByteArray(Charsets.UTF_8).size <= enCokBayt) {
+                parcalar.add(kalan.trimStart(' '))
+                break
+            }
+            // Bayt sinirina sigan en uzun onek (kod noktasi bazinda).
+            var bayt = 0
+            var kesim = 0
+            var i = 0
+            while (i < kalan.length) {
+                val kod = Character.codePointAt(kalan, i)
+                val uzunluk = Character.charCount(kod)
+                val kodBayt = when {
+                    kod < 0x80 -> 1
+                    kod < 0x800 -> 2
+                    kod < 0x10000 -> 3
+                    else -> 4
+                }
+                if (bayt + kodBayt > enCokBayt) break
+                bayt += kodBayt
+                i += uzunluk
+                kesim = i
+            }
+            if (kesim == 0) kesim = 1
+            // Kelime siniri parcanin yarisindan sonraysa oradan kes.
+            val bosluk = kalan.lastIndexOf(' ', kesim - 1)
+            val gercekKesim = if (bosluk > kesim / 2) bosluk else kesim
+            parcalar.add(kalan.substring(0, gercekKesim).trimEnd(' '))
+            kalan = kalan.substring(gercekKesim).trimStart(' ')
+        }
+        return parcalar.filter { it.isNotEmpty() }
+    }
+
+    // PRIVMSG gonderimi tek yerden: uzun metin bolunur, her parca
+    // ayri satir olarak gider ve yerelde ayri satir olarak gorunur.
+    // Bastaki renk/bicim kodlari sonraki parcalara da uygulanir.
+    // eylem=true ise her parca CTCP ACTION olarak sarilir (/me).
+    private fun privmsgGonder(hedef: String, metin: String,
+                              eylem: Boolean = false) {
+        val onKod = Regex(
+            "^([\u0003](\d{1,2}(,\d{1,2})?)?|" +
+            "[\u0002\u001D\u001F\u001E])+")
+            .find(metin)?.value ?: ""
+        // Sunucu satiri ":nick!ident@host PRIVMSG hedef :metin"
+        // olarak iletir; baslik payi birakilarak toplam 512 bayt
+        // sinirinin guvenli altinda kalinir.
+        val onEkBayt = "PRIVMSG $hedef :".toByteArray(Charsets.UTF_8).size
+        val butce = (400 - onEkBayt -
+            onKod.toByteArray(Charsets.UTF_8).size -
+            if (eylem) 9 else 0).coerceAtLeast(100)
+        mesajParcala(metin.removePrefix(onKod), butce)
+            .forEach { parca ->
+                val govde = onKod + parca
+                if (eylem) {
+                    hamGonder("PRIVMSG $hedef :\u0001ACTION $govde\u0001")
+                    mesajEkle(hedef, "* $aktifNick $govde")
+                } else {
+                    hamGonder("PRIVMSG $hedef :$govde")
+                    mesajEkle(hedef, "($aktifNick) $govde")
+                }
+            }
+    }
+
     fun mesajVeyaKomutGonder(pencere: String, girdi: String) {
         val metin = girdi.trim()
         // Renk seciliyken gonderim renk koduyla baslar: kod
@@ -2336,8 +2412,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         // yankida da isaret saklanir, ekran emojiye cevirir.
         val gidenMetin = GulenYuzler.isareteCevir(metin)
         scope.launch(Dispatchers.IO) {
-            hamGonder("PRIVMSG $pencere :$gidenMetin")
-            mesajEkle(pencere, "($aktifNick) $gidenMetin")
+            privmsgGonder(pencere, gidenMetin)
         }
     }
 
@@ -2349,9 +2424,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         scope.launch(Dispatchers.IO) {
             when (komut) {
                 "me" -> if (arg.isNotBlank() && aktifPencere != "Sunucu") {
-                    val eylem = GulenYuzler.isareteCevir(arg)
-                    hamGonder("PRIVMSG $aktifPencere :\u0001ACTION $eylem\u0001")
-                    mesajEkle(aktifPencere, "* $aktifNick $eylem")
+                    privmsgGonder(aktifPencere,
+                        GulenYuzler.isareteCevir(arg), eylem = true)
                 }
                 // /ame: eylem butun kanallara gider.
                 "ame" -> if (arg.isNotBlank()) {
@@ -2359,8 +2433,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     _pencereler.value
                         .filter { it.startsWith("#") || it.startsWith("&") }
                         .forEach { kanal ->
-                            hamGonder("PRIVMSG $kanal :\u0001ACTION $eylem\u0001")
-                            mesajEkle(kanal, "* $aktifNick $eylem")
+                            privmsgGonder(kanal, eylem, eylem = true)
                         }
                 }
                 // /away [mesaj]: away koyar; away iken argumansiz /away
@@ -2464,9 +2537,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         // mesaj kanala gider ve kanal penceresine duser.
                         pencereEkle(hedef)
                         if (mesaj.isNotBlank()) {
-                            val gidenMesaj = GulenYuzler.isareteCevir(mesaj)
-                            hamGonder("PRIVMSG $hedef :$gidenMesaj")
-                            mesajEkle(hedef, "($aktifNick) $gidenMesaj")
+                            privmsgGonder(hedef,
+                                GulenYuzler.isareteCevir(mesaj))
                         }
                     }
                 }
