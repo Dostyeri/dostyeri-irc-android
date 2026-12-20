@@ -10,7 +10,20 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 object Guvenlik {
+    // Anahtar bir kez alinip onbellekte tutulur: her sifrele/coz
+    // cagrisinda KeyStore yuklemek (ayarlarda her tusta 4 kez)
+    // ana is parcacigini yoruyordu. Anahtar adi sabit, degismez.
+    @Volatile private var onbellekAnahtar: SecretKey? = null
+
     private fun anahtar(): SecretKey {
+        onbellekAnahtar?.let { return it }
+        return synchronized(this) {
+            onbellekAnahtar?.let { return@synchronized it }
+            anahtariYukle().also { onbellekAnahtar = it }
+        }
+    }
+
+    private fun anahtariYukle(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry("dostyeri_anahtar", null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
