@@ -1539,14 +1539,15 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
 
     // Sunucu Türkçe karakterleri windows-1254 ile gönderebilir.
     private fun satirOku(girdi: BufferedInputStream): String? {
-        // Satir uzunlugu sinirli (8 KB): sunucu satir sonu
+        // Satir uzunlugu sinirli (32 KB): sunucu satir sonu
         // gondermeden veri yollarssa bellek dolmaz; fazlasi
-        // satir sonuna kadar okunup atilir.
+        // satir sonuna kadar okunup atilir. Uzun mesajlar
+        // bizim tarafta kesilmez, tamami gosterilir.
         val tampon = ByteArrayOutputStream()
         var b = girdi.read()
         if (b == -1) return null
         while (b != -1 && b != '\n'.code) {
-            if (b != '\r'.code && tampon.size() < 8192) tampon.write(b)
+            if (b != '\r'.code && tampon.size() < 32768) tampon.write(b)
             b = girdi.read()
         }
         return baytlariCoz(tampon.toByteArray())
@@ -2352,7 +2353,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // ayri satir olarak gider ve yerelde ayri satir olarak gorunur.
     // Bastaki renk/bicim kodlari sonraki parcalara da uygulanir.
     // eylem=true ise her parca CTCP ACTION olarak sarilir (/me).
-    private fun privmsgGonder(hedef: String, metin: String,
+    private suspend fun privmsgGonder(hedef: String, metin: String,
                               eylem: Boolean = false) {
         val onKod = Regex(
             "^([\u0003](\\d{1,2}(,\\d{1,2})?)?|" +
@@ -2362,11 +2363,15 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         // olarak iletir; baslik payi birakilarak toplam 512 bayt
         // sinirinin guvenli altinda kalinir.
         val onEkBayt = "PRIVMSG $hedef :".toByteArray(Charsets.UTF_8).size
-        val butce = (400 - onEkBayt -
+        val butce = (350 - onEkBayt -
             onKod.toByteArray(Charsets.UTF_8).size -
             if (eylem) 9 else 0).coerceAtLeast(100)
+        // Parcalar arka arkaya aninda giderse sunucunun flood
+        // korumasi sonrakileri dusurebilir; aralara kisa bekleme
+        // konur, mesajin tamami sirayla gider.
         mesajParcala(metin.removePrefix(onKod), butce)
-            .forEach { parca ->
+            .forEachIndexed { sira, parca ->
+                if (sira > 0) kotlinx.coroutines.delay(500)
                 val govde = onKod + parca
                 if (eylem) {
                     hamGonder("PRIVMSG $hedef :\u0001ACTION $govde\u0001")
