@@ -70,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -123,6 +124,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ircstemci.irc.DostYeriVarsayilan
 import com.example.ircstemci.irc.GulenYuzler
 import com.example.ircstemci.irc.IrcClient
+import com.example.ircstemci.irc.LogBilgisi
 
 private val Mavi = Color(0xFF1479A8)
 
@@ -177,6 +179,10 @@ class MainActivity : ComponentActivity() {
             android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1
             else -> 0
         }
+        // Tus basili tutulunca gelen tekrar olaylari gecmisi
+        // hizla taramasin; ilk basma gezinir, tekrarlar yutulur.
+        if (yon != 0 && event != null && event.repeatCount > 0 &&
+            gecmisTusuYutuldu == keyCode) return true
         if (yon != 0 && mesajGecmisiTusu?.invoke(yon) == true) {
             gecmisTusuYutuldu = keyCode
             return true
@@ -214,6 +220,23 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+// Ping/baglanti durumu yazisi: akislar sadece bu kucuk
+// bilesende toplanir; ping her degistiginde tum sohbet ekrani
+// degil, sadece bu satir yeniden cizilir.
+@Composable
+private fun BaglantiDurumYazisi(client: IrcClient, geceModu: Boolean,
+                                pingli: Boolean) {
+    val durum by client.baglantiDurumu.collectAsState()
+    val ping by client.pingMs.collectAsState()
+    if (pingli) {
+        Text(if (ping != null) "Ping: ${ping}.0 ms" else durum,
+            color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp)
+    } else {
+        Text(durum, style = MaterialTheme.typography.bodyMedium,
+            color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
     }
 }
 
@@ -632,9 +655,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         } catch (_: Exception) { }
     }
 
-    val durum by client.baglantiDurumu.collectAsState()
     val baglantiIstegi by client.baglantiIstegi.collectAsState()
-    val ping by client.pingMs.collectAsState()
+    // Ping/durum burada toplanmaz: her ping degisimi tum ekrani
+    // yeniden cizdiriyordu. Ikisi de kucuk BaglantiDurumYazisi
+    // bileseninde toplanir, sadece o yazi yenilenir.
     val pencereler by client.pencereler.collectAsState()
     val pencereMesajlari by client.pencereMesajlari.collectAsState()
     val kanalKullanicilari by client.kanalKullanicilari.collectAsState()
@@ -843,7 +867,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var gecmisTaslak by remember { mutableStateOf("") }
     var mesajGirisiOdakli by remember { mutableStateOf(false) }
     fun gecmisteGezin(yon: Int): Boolean {
-        if (!mesajGirisiOdakli || kilitli || girisEkrani ||
+        // Ayarlar ya da herhangi bir diyalog/menu acikken ses
+        // tuslari gecmiste gezinmez, normal ses isini yapar;
+        // gorunmez taslak degismez.
+        val diyalogAcik = ayarlarAcik || menuAcik || pencerelerAcik ||
+            kanalEkleAcik || hakkindaAcik || nickSifreKutusu ||
+            pilIzniDiyalogu || kanalAyarlariAcik || banListesiAcik ||
+            kanallarAcik || aramaAcik || loglarAcik || paletAcik ||
+            emojiAcik || hazirAcik || seciliKullanici != null ||
+            onayHareket != null || davetHedefi != null ||
+            banKaldirOnay != null || hazirSilOnay != null ||
+            logSilOnay != null || guncellemeBaglanti.isNotBlank()
+        if (!mesajGirisiOdakli || kilitli || girisEkrani || diyalogAcik ||
             gonderilenGecmis.isEmpty()) return false
         val sira = gecmisSira
         if (yon > 0) {
@@ -1369,10 +1404,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     fun radyoOpMu(uye: String): Boolean = onEkler(uye).any { it in "~&@" }
     // Halfop (%) kullanicilarin nickleri: mesajlarda [SM] etiketi icin.
     // Herhangi bir kanalda % olanlar: ozel pencere sekmesi/mesaji icin.
-    val tumHalfopNickler: Set<String> = kanalKullanicilari.values.flatten()
-        .filter { halfopMu(it) }
-        .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
-        .toSet()
+    // Rozet kumeleri her cizimde tum kanallardan bastan
+    // kurulmasin: kullanici listeleri degismedikce aynisi kullanilir.
+    val tumHalfopNickler: Set<String> = remember(kanalKullanicilari) {
+        kanalKullanicilari.values.flatten()
+            .filter { halfopMu(it) }
+            .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+            .toSet()
+    }
     // Radyo op'lari: #Radyo kanalinda op (@ ve ustu) olanlarin kulaklik
     // 🎧 eki tum kanallarin kullanici listelerinde, ozel pencere
     // sekmesinde ve ozel mesajlarda gorunur; kanal mesajlarinda ise
@@ -1383,12 +1422,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     fun radyoKanaliMi(pencere: String): Boolean =
         pencere.equals("#Radyo", ignoreCase = true) ||
             pencere.equals("&Radyo", ignoreCase = true)
-    val radyoOpNickler: Set<String> = kanalKullanicilari.entries
-        .filter { radyoKanaliMi(it.key) }
-        .flatMap { it.value }
-        .filter { radyoOpMu(it) }
-        .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
-        .toSet()
+    val radyoOpNickler: Set<String> = remember(kanalKullanicilari) {
+        kanalKullanicilari.entries
+            .filter { radyoKanaliMi(it.key) }
+            .flatMap { it.value }
+            .filter { radyoOpMu(it) }
+            .map { it.trimStart('~', '&', '@', '%', '+').lowercase() }
+            .toSet()
+    }
     // Ek kurali: [SM] ve kulakliktan sadece SON alinan yetkinin eki
     // gorunur, digeri kaybolur. Secim, BAKILAN BAGLAMDA gosterilebilir
     // ekler arasindan yapilir: kisi baska kanalda halfop ama bu
@@ -1476,10 +1517,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // VIP ⭐ yildizi sadece kanal kullanici listesinde cikar;
     // mesajlarda, ozel sekmede/mesajlarda, arama/onizleme ve
     // Hareketler basliginda cikmaz (Ali, 2026-12-19).
-    val aktifGmNickler = gmNickleri(aktifPencere)
-    val aktifDjNickler = djNickleri(aktifPencere)
-    val aktifTacNickler = tacNickleri(aktifPencere)
-    val aktifKalkanNickler = kalkanNickleri(aktifPencere)
+    val aktifGmNickler = remember(kanalKullanicilari, ekSirasi, aktifPencere) {
+        gmNickleri(aktifPencere) }
+    val aktifDjNickler = remember(kanalKullanicilari, ekSirasi, aktifPencere) {
+        djNickleri(aktifPencere) }
+    val aktifTacNickler = remember(kanalKullanicilari, aktifPencere) {
+        tacNickleri(aktifPencere) }
+    val aktifKalkanNickler = remember(aktifPencere) {
+        kalkanNickleri(aktifPencere) }
     val listState = rememberLazyListState()
     // Sayfa kaydirma hissi: ekran parmagi takip eder, birakinca ya
     // yumusakca yeni pencereye gecer ya da yerine geri doner.
@@ -1490,14 +1535,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // yeni pencere dogrudan en son mesajda (en altta) acilir.
     // Ayni pencerede yeni mesaj gelince yumusak kayma surer.
     var oncekiPencere by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(aktifMesajlar.size, aktifPencere) {
+    var oncekiMesajSayisi by remember { mutableStateOf(0) }
+    LaunchedEffect(aktifMesajlar.size, aktifPencere,
+        aktifMesajlar.lastOrNull()) {
+        val oncekiSayi = oncekiMesajSayisi
+        oncekiMesajSayisi = aktifMesajlar.size
         if (aktifMesajlar.isEmpty()) {
             oncekiPencere = aktifPencere
         } else if (oncekiPencere != aktifPencere) {
             oncekiPencere = aktifPencere
             listState.scrollToItem(aktifMesajlar.size - 1, Int.MAX_VALUE)
         } else {
-            listState.animateScrollToItem(aktifMesajlar.size - 1)
+            // Gecmis okunurken yeni mesaj listeyi zorla dibe
+            // cekmesin: sadece zaten dibe yakinsak (son birkac
+            // satir gorunuyorsa) takip edilir. Kendi gonderdigimiz
+            // mesajda her zaman dibe gidilir.
+            val gorunenSon = listState.layoutInfo.visibleItemsInfo
+                .lastOrNull()?.index ?: -1
+            val dibeYakin = gorunenSon >= oncekiSayi - 3 ||
+                gorunenSon >= aktifMesajlar.size - 4
+            val kendiMesajim = aktifMesajlar.lastOrNull()
+                ?.contains("($gecerliNick)") == true
+            if (dibeYakin || kendiMesajim) {
+                listState.animateScrollToItem(aktifMesajlar.size - 1)
+            }
         }
     }
 
@@ -2059,13 +2120,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         )
     }
     if (loglarAcik && seciliLog == null) {
-        // Liste sadece acilirken ve silme sonrasi (logTazeleme)
-        // okunur; her cizimde bastan okunmaz.
-        val loglar = remember(logTazeleme) { client.loglariListele() }
+        // Log listesi arka planda (IO) okunur; buyuk logda
+        // arayuz donmaz. null = henuz yukleniyor.
+        val loglar by produceState<List<LogBilgisi>?>(
+            null, logTazeleme) {
+            value = null
+            value = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO) { client.loglariListele() }
+        }
         val logGruplari = listOf(
-            "Sunucu" to loglar.filter { it.ad == "Sunucu" },
-            "Kanallar" to loglar.filter { it.ad.startsWith("#") || it.ad.startsWith("&") },
-            "Özel mesajlar" to loglar.filter {
+            "Sunucu" to loglar.orEmpty().filter { it.ad == "Sunucu" },
+            "Kanallar" to loglar.orEmpty().filter { it.ad.startsWith("#") || it.ad.startsWith("&") },
+            "Özel mesajlar" to loglar.orEmpty().filter {
                 it.ad != "Sunucu" && !it.ad.startsWith("#") && !it.ad.startsWith("&") }
         ).filter { it.second.isNotEmpty() }
         AlertDialog(
@@ -2075,7 +2141,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             textContentColor = if (geceModu) Color.White else Color.Black,
             title = { Text("Loglar") },
             text = {
-                if (loglar.isEmpty()) {
+                if (loglar == null) {
+                    Text("Loglar yükleniyor...")
+                } else if (loglar!!.isEmpty()) {
                     Text("Kayıtlı log yok")
                 } else {
                     LazyColumn(modifier = Modifier.height(400.dp)) {
@@ -2113,13 +2181,29 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
     if (loglarAcik && seciliLog != null) {
         val logPencere = seciliLog!!
-        val logSatirlari = remember(logPencere, logTazeleme) {
-            client.logOku(logPencere)
+        // Log arka planda okunur; arama da arka planda ve kisa
+        // bir beklemeyle (her tusta tum satirlar ana is
+        // parcaciginda yeniden ayristirilmaz).
+        val logSatirlari by produceState<List<String>?>(
+            null, logPencere, logTazeleme) {
+            value = null
+            value = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO) { client.logOku(logPencere) }
         }
-        val gosterilenLog = remember(logSatirlari, logArama) {
-            if (logArama.isBlank()) logSatirlari
-            else logSatirlari.filter {
-                renkliMetin(it).text.contains(logArama, ignoreCase = true) }
+        val gosterilenLog by produceState<List<String>>(
+            emptyList(), logSatirlari, logArama) {
+            val satirlar = logSatirlari ?: emptyList()
+            if (logArama.isBlank()) {
+                value = satirlar
+            } else {
+                kotlinx.coroutines.delay(150)
+                value = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.Default) {
+                    satirlar.filter {
+                        renkliMetin(it).text.contains(
+                            logArama, ignoreCase = true) }
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { seciliLog = null },
@@ -2139,6 +2223,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Text("${gosterilenLog.size} sonuç bulundu", fontSize = (yaziBoyutu + 1).sp,
                             color = Color.Gray)
                     }
+                    if (logSatirlari == null) {
+                        Text("Log yükleniyor...")
+                    }
                     LazyColumn(modifier = Modifier.height(400.dp)) {
                         items(gosterilenLog) { satir ->
                             Text(mesajMetni(satir, saatGoster, gecerliNick,
@@ -2156,15 +2243,24 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         Text("Sil", color = Color(0xFFC62828))
                     }
                     TextButton(onClick = {
-                        try {
-                            val paylas = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "DostyeriRC log: $logPencere")
-                                putExtra(Intent.EXTRA_TEXT,
-                                    logSatirlari.joinToString("\n") { renkliMetin(it).text })
-                            }
-                            context.startActivity(Intent.createChooser(paylas, "Logu paylaş"))
-                        } catch (_: Exception) { }
+                        val satirlar = logSatirlari ?: return@TextButton
+                        scope.launch {
+                            try {
+                                val metin = kotlinx.coroutines.withContext(
+                                    kotlinx.coroutines.Dispatchers.Default) {
+                                    satirlar.joinToString("\n") {
+                                        renkliMetin(it).text }
+                                }
+                                val paylas = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT,
+                                        "DostyeriRC log: $logPencere")
+                                    putExtra(Intent.EXTRA_TEXT, metin)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(paylas, "Logu paylaş"))
+                            } catch (_: Exception) { }
+                        }
                     }) { Text("Paylaş") }
                     TextButton(onClick = { seciliLog = null }) { Text("Kapat") }
                 }
@@ -2727,14 +2823,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(vertical = 8.dp)) {
-                        listOf(0xFFFFFFFFL, 0xFFF5F5F5L, 0xFFE0E0E0L, 0xFFBDBDBDL,
-                            0xFF9E9E9EL, 0xFF616161L, 0xFF424242L, 0xFF000000L,
-                            0xFFFFF3E0L, 0xFFE3F2FDL, 0xFFE8F5E9L, 0xFFFCE4ECL,
-                            0xFFEDE7F6L, 0xFFFFF8E1L, 0xFF10222EL, 0xFF1A237EL)
+                        // Renkli palet: ust sira acik renkler, alt
+                        // sira koyu renkler (gri skala degil).
+                        listOf(0xFFFFFFFFL, 0xFFFFF8E1L, 0xFFFFF3E0L, 0xFFE8F5E9L,
+                            0xFFE3F2FDL, 0xFFFCE4ECL, 0xFFEDE7F6L, 0xFFE0F2F1L,
+                            0xFF10222EL, 0xFF1A237EL, 0xFF1B5E20L, 0xFF4A148CL,
+                            0xFF880E4FL, 0xFF3E2723L, 0xFF004D40L, 0xFF000000L)
                             .chunked(8).forEach { sira ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 sira.forEach { kod ->
-                                    Box(modifier = Modifier.size(36.dp).background(Color(kod))
+                                    Box(modifier = Modifier.size(32.dp).background(Color(kod))
                                         .border(if (sohbetArkaRengi == Color(kod)) 3.dp else 1.dp,
                                             if (sohbetArkaRengi == Color(kod)) Color(0xFFFF4081) else Color.Gray)
                                         .clickable {
@@ -2752,14 +2850,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(vertical = 8.dp)) {
-                        listOf(0xFFFFFFFFL, 0xFFF5F5F5L, 0xFFE0E0E0L, 0xFFBDBDBDL,
-                            0xFF9E9E9EL, 0xFF616161L, 0xFF424242L, 0xFF000000L,
-                            0xFFFFF3E0L, 0xFFE3F2FDL, 0xFFE8F5E9L, 0xFFFCE4ECL,
-                            0xFFEDE7F6L, 0xFFFFF8E1L, 0xFF10222EL, 0xFF1A237EL)
+                        // Renkli palet: ust sira acik renkler, alt
+                        // sira koyu renkler (gri skala degil).
+                        listOf(0xFFFFFFFFL, 0xFFFFF8E1L, 0xFFFFF3E0L, 0xFFE8F5E9L,
+                            0xFFE3F2FDL, 0xFFFCE4ECL, 0xFFEDE7F6L, 0xFFE0F2F1L,
+                            0xFF10222EL, 0xFF1A237EL, 0xFF1B5E20L, 0xFF4A148CL,
+                            0xFF880E4FL, 0xFF3E2723L, 0xFF004D40L, 0xFF000000L)
                             .chunked(8).forEach { sira ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 sira.forEach { kod ->
-                                    Box(modifier = Modifier.size(36.dp).background(Color(kod))
+                                    Box(modifier = Modifier.size(32.dp).background(Color(kod))
                                         .border(if (kullaniciArkaRengi == Color(kod)) 3.dp else 1.dp,
                                             if (kullaniciArkaRengi == Color(kod)) Color(0xFFFF4081) else Color.Gray)
                                         .clickable {
@@ -2932,7 +3032,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
-            Text(durum, style = MaterialTheme.typography.bodyMedium, color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
+            BaglantiDurumYazisi(client, geceModu, pingli = false)
             if (radyoCaliyor || radyoYukleniyor) {
                 // Giris ekraninda da radyo durdurulabilsin.
                 TextButton(onClick = { radyoKapat() }) {
@@ -2982,8 +3082,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("DostYeri.Org", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(if (ping != null) "Ping: ${ping}.0 ms" else durum,
-                    color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp)
+                BaglantiDurumYazisi(client, geceModu, pingli = true)
             }
             Text("+", color = Color.White, fontSize = 28.sp,
                 modifier = Modifier.clickable { kanalEkleAcik = true }.padding(horizontal = 14.dp, vertical = 6.dp))
