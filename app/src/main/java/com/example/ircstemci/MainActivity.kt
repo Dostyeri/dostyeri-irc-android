@@ -212,7 +212,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bildirimPenceresiniAl(intent)
-        enableEdgeToEdge()
+        // Alt gezinti cubugu siyah (Ali, 2026-12-20: eski
+        // uygulamadaki gibi alt taraf siyah).
+        enableEdgeToEdge(
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(
+                android.graphics.Color.BLACK))
         setContent {
             MaterialTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -3927,14 +3931,14 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     TextButton(onClick = { hazirSilOnay = null }) { Text("Vazgeç") }
                 })
         }
-        // Mesaj girişi: klavye acikken birkac milim yukarida durur,
-        // gonderme tusu ve kutunun alti klavyenin altinda kalmaz
-        // (Ali'nin fotografi, 2026-12-20). Klavye kapaliyken alt
-        // bosluk yok.
+        // Mesaj girişi: altindaki siyah serit klavye acikken
+        // kutuyu birkac milim yukari tasir, gonderme tusu ve
+        // kutunun alti klavyenin altinda kalmaz (Ali'nin
+        // fotografi, 2026-12-20).
         Row(
             modifier = Modifier.fillMaxWidth()
                 .padding(start = 8.dp, end = 8.dp, top = 6.dp,
-                    bottom = if (klavyeAcik) 24.dp else 0.dp),
+                    bottom = 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("🔍", fontSize = 22.sp,
@@ -4028,5 +4032,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
+        // Mesaj kutusunun altindaki siyah serit (Ali, 2026-12-20).
+        Spacer(modifier = Modifier.fillMaxWidth()
+            .height(if (klavyeAcik) 24.dp else 8.dp)
+            .background(Color.Black))
     }
 }
