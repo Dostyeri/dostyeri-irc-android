@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -3410,7 +3411,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             .background(sohbetZemin)) {
             if (komsu != null && toplamGenisligi > 0) {
                 // Onizleme satirlari bir kez islenir; parmak
-                // hareket ettikce 40 satir yeniden ayristirilmaz.
+                // hareket ettikce satirlar yeniden ayristirilmaz.
                 val komsuSatirlari = pencereMesajlari[komsu].orEmpty()
                 val komsuMetinleri = remember(komsu, komsuSatirlari,
                     saatGoster, gecerliNick, sohbetKoyu) {
@@ -3418,33 +3419,59 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     val dj = djNickleri(komsu)
                     val tac = tacNickleri(komsu)
                     val kalkan = kalkanNickleri(komsu)
-                    komsuSatirlari.takeLast(40).map { satir ->
+                    komsuSatirlari.takeLast(50).map { satir ->
                         mesajMetni(satir, saatGoster, gecerliNick,
                             gm, sohbetKoyu, dj, tac, kalkan)
                     }
                 }
-                // Komsu onizlemesinde kullanici listesi cizilmez;
-                // onizleme de tam genislik kayar.
-                Row(modifier = Modifier.fillMaxSize()
+                // Onizleme, gercek mesaj listesiyle ayni bicimde ve
+                // SON mesaja cipali cizilir (Ali, 2026-12-20:
+                // kaydirirken gelecek pencerenin ilk giris bolumu
+                // gorunuyor, bitince son mesaja sicriyordu). Eski
+                // Column tasinca ustten baslayip son satirlari
+                // alttan kirpiyordu. Burada liste dogrudan son
+                // ogede, en dipte acilir: icerik ekrandan uzunsa
+                // son mesaj alt kenarda durur ve ustten kirpilir,
+                // az mesaj varsa gercek listedeki gibi ustten
+                // baslar. Gecis bitince sicrama olmaz. Kanal adi
+                // basligi yok; sekme zaten gosteriyor, baslik ilk
+                // satirla ust uste biniyordu. Kullanici listesi
+                // onizlemede de cizilmez, sayfa tam genislik kayar.
+                val komsuListeDurumu = remember(komsu,
+                    komsuMetinleri.size) {
+                    LazyListState(
+                        firstVisibleItemIndex =
+                            (komsuMetinleri.size - 1).coerceAtLeast(0),
+                        firstVisibleItemScrollOffset = Int.MAX_VALUE)
+                }
+                val anahtarliKomsu = remember(komsuMetinleri) {
+                    anahtarliListe(komsuMetinleri) }
+                Box(modifier = Modifier.fillMaxSize()
                     .graphicsLayer {
                         translationX = kayma +
                             if (kaymaYonu < 0) toplamGenisligi.toFloat()
                             else -toplamGenisligi.toFloat()
                     }
                     .background(sohbetZemin)) {
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()
-                        .padding(horizontal = 8.dp)) {
-                        Text(komsu, fontWeight = FontWeight.Bold,
-                            fontSize = (yaziBoyutu + 3).sp,
-                            color = if (sohbetKoyu) Color.White else Color.Black,
-                            modifier = Modifier.align(Alignment.TopStart)
-                                .padding(vertical = 4.dp))
-                        Column(modifier = Modifier.align(Alignment.BottomStart)
-                            .padding(bottom = 4.dp)) {
-                            komsuMetinleri.forEach { satirMetni ->
-                                Text(satirMetni, fontSize = yaziBoyutu.sp,
-                                    color = if (sohbetKoyu) Color(0xFFE0E0E0)
-                                        else Color.Black,
+                    if (komsuMetinleri.isEmpty()) {
+                        if (!komsu.equals("Seth", ignoreCase = true)) {
+                            Text("Henüz mesaj yok", color = Color.Gray,
+                                fontSize = (yaziBoyutu + 2).sp,
+                                modifier = Modifier.align(Alignment.Center))
+                        }
+                    } else {
+                        LazyColumn(
+                            state = komsuListeDurumu,
+                            userScrollEnabled = false,
+                            modifier = Modifier.fillMaxSize()
+                                .padding(horizontal = 8.dp)
+                        ) {
+                            items(anahtarliKomsu, key = { it.first },
+                                contentType = { "mesaj" }) { (_, satirMetni) ->
+                                Text(satirMetni,
+                                    fontSize = yaziBoyutu.sp,
+                                    color = if (sohbetKoyu)
+                                        Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth()
                                         .padding(vertical = 2.dp))
                             }
