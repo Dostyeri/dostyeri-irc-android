@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -3073,7 +3074,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         return
     }
 
-    Column(modifier = modifier.fillMaxSize().background(if (geceModu) Color.Black else Color.White)) {
+    // Klavye acilinca tum sohbet ekrani klavyenin ustune cekilir:
+    // mesaj girisi klavyeye yapisik durur, altinda kalmaz ve
+    // arada bosluk olmaz.
+    Column(modifier = modifier.fillMaxSize().imePadding()
+        .background(if (geceModu) Color.Black else Color.White)) {
         // Üst bar
         Row(
             modifier = Modifier.fillMaxWidth().background(if (geceModu) Color(0xFF10222E) else temaRengi)
@@ -3236,7 +3241,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             items(pencereler, key = { it }) { pencere ->
                 Column(
                     modifier = Modifier.combinedClickable(onClick = { aktifPencere = pencere }, onLongClick = { if (pencere != "Sunucu") client.pencereKapat(pencere) })
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        // Kanal isimleri bir tik kucuk ve biraz yukarida;
+                        // bar kisalinca sohbet alanina daha cok yer kalir.
+                        // Yatay bosluk aynen korunur, isimler karismaz.
+                        .padding(start = 16.dp, end = 16.dp, top = 3.dp, bottom = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     // Seth sekmesi: afilli egik altin yazi; vurgu/okunmamis
@@ -3259,7 +3267,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     // (#Radyo'da op ise; [SM] ile ayni kapsam).
                     Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(pencere, fontWeight = FontWeight.Bold,
-                        fontSize = if (sethSekmesi) (yaziBoyutu + 3).sp else (yaziBoyutu + 1).sp,
+                        fontSize = if (sethSekmesi) (yaziBoyutu + 2).sp else yaziBoyutu.sp,
                         fontFamily = if (sethSekmesi) FontFamily.Cursive else null,
                         fontStyle = if (sethSekmesi) FontStyle.Italic else null,
                         // Sekme renkleri: nick mention yesil, yeni mesaj
@@ -3274,17 +3282,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 else -> Color.White
                             })
                     if (smSekmesi) {
-                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu - 1).sp,
+                        Text("[SM]", fontWeight = FontWeight.Bold, fontSize = (yaziBoyutu - 2).sp,
                             color = if (geceModu) Color(0xFFFFD54F) else Color(0xFFFFD54F))
                     }
                     if (djSekmesi) {
-                        Text("🎧", fontSize = (yaziBoyutu - 1).sp)
+                        Text("🎧", fontSize = (yaziBoyutu - 2).sp)
                     }
                     if (gBotSekmesi) {
-                        Text("🛡️", fontSize = (yaziBoyutu - 1).sp)
+                        Text("🛡️", fontSize = (yaziBoyutu - 2).sp)
                     }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Box(modifier = Modifier.width(48.dp).height(3.dp)
                         .background(if (pencere == aktifPencere) Pembe else Color.Transparent))
                 }
@@ -3918,9 +3926,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     TextButton(onClick = { hazirSilOnay = null }) { Text("Vazgeç") }
                 })
         }
-        // Mesaj girişi
+        // Mesaj girişi (alt bosluk yok: klavyeye yapisik durur)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("🔍", fontSize = 22.sp,
