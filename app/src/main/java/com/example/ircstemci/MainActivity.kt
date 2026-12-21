@@ -148,6 +148,12 @@ private object RadyoTutucu {
     var caliyor = false
     var yukleniyor = false
     var nesil = 0
+    // Kullanici radyoyu acik istiyorsa yayin kopsa bile kendiliginden
+    // yeniden baglanilir; Radyo Kapat/gece modu/cikis bunu kapatir.
+    var isteniyor = false
+    var deneme = 0
+    var baslamaZamani = 0L
+    var tamponBaslama = 0L
 }
 private val Pembe = Color(0xFFE91E63)
 // Ayar yazilari da yazi boyutu ayarini takip etsin diye (varsayilan 13).
@@ -1043,19 +1049,69 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         RadyoTutucu.player = null
         RadyoTutucu.caliyor = false
         RadyoTutucu.yukleniyor = false
+        RadyoTutucu.baslamaZamani = 0L
+        RadyoTutucu.tamponBaslama = 0L
         radyoPlayer = null
         radyoCaliyor = false
         radyoYukleniyor = false
     }
 
-    fun radyoAc() {
+    // Yayin koparsa bekleme 2/4/8/16/32 saniye, sonra 30 saniyede
+    // bir; bir dakikadan uzun sorunsuz caldiysa sayac basa doner.
+    fun radyoTekrarBeklemesi(): Long {
+        if (RadyoTutucu.baslamaZamani > 0L &&
+            System.currentTimeMillis() - RadyoTutucu.baslamaZamani > 60_000L) {
+            RadyoTutucu.deneme = 0
+        }
+        RadyoTutucu.baslamaZamani = 0L
+        val sure = when (RadyoTutucu.deneme) {
+            0 -> 2_000L
+            1 -> 4_000L
+            2 -> 8_000L
+            3 -> 16_000L
+            4 -> 32_000L
+            else -> 30_000L
+        }
+        RadyoTutucu.deneme++
+        return sure
+    }
+
+    // Kopan yayinda durumu "yukleniyor"a cevirir ve yeniden
+    // baglanma beklemesini doner; radyo istenmiyorsa null doner.
+    // Bekleme sirasinda menu "Radyo Yukleniyor... (iptal)"
+    // gosterir; kullanici kapatirsa nesil ilerledigi icin
+    // bekleyen tekrar acilis calismaz.
+    fun radyoKoptu(nesil: Int, caliyordu: Boolean): Long? {
+        if (!RadyoTutucu.isteniyor || nesil != RadyoTutucu.nesil) {
+            radyoDurumunuSifirla(nesil)
+            return null
+        }
+        RadyoTutucu.player = null
+        RadyoTutucu.caliyor = false
+        RadyoTutucu.yukleniyor = true
+        radyoPlayer = null
+        radyoCaliyor = false
+        radyoYukleniyor = true
+        if (caliyordu) {
+            Toast.makeText(context,
+                "Radyo kesildi, yeniden bağlanılıyor",
+                Toast.LENGTH_SHORT).show()
+        }
+        return radyoTekrarBeklemesi()
+    }
+
+    fun radyoAc(otomatikTekrar: Boolean = false) {
+        if (!otomatikTekrar) {
+            RadyoTutucu.isteniyor = true
+            RadyoTutucu.deneme = 0
+        }
         if (RadyoTutucu.caliyor && RadyoTutucu.player != null) {
             radyoCaliyor = true
             radyoYukleniyor = false
             radyoPlayer = RadyoTutucu.player
             return
         }
-        if (RadyoTutucu.yukleniyor) {
+        if (RadyoTutucu.yukleniyor && !otomatikTekrar) {
             radyoYukleniyor = true
             return
         }
@@ -1092,6 +1148,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 .build()
                         )
                         player.setVolume(radyoSes, radyoSes)
+                        // Ekran kapaninca islemci uyuyup yayini
+                        // kesmesin (WAKE_LOCK izni zaten var).
+                        player.setWakeMode(context,
+                            android.os.PowerManager.PARTIAL_WAKE_LOCK)
                         player.setDataSource(yayin)
                         player.setOnPreparedListener { mp ->
                             if (nesil != RadyoTutucu.nesil ||
@@ -1103,53 +1163,134 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 mp.start()
                                 RadyoTutucu.caliyor = true
                                 RadyoTutucu.yukleniyor = false
+                                RadyoTutucu.baslamaZamani =
+                                    System.currentTimeMillis()
+                                RadyoTutucu.tamponBaslama = 0L
                                 radyoCaliyor = true
                                 radyoYukleniyor = false
                             } catch (_: Exception) {
                                 try { mp.release() } catch (_: Exception) { }
-                                radyoDurumunuSifirla(nesil)
-                                Toast.makeText(context, "Radyo açılamadı",
-                                    Toast.LENGTH_SHORT).show()
+                                val bekleme = radyoKoptu(nesil, false)
+                                if (bekleme != null) {
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(bekleme)
+                                        if (RadyoTutucu.isteniyor &&
+                                            nesil == RadyoTutucu.nesil) {
+                                            radyoAc(otomatikTekrar = true)
+                                        }
+                                    }
+                                }
                             }
                         }
                         player.setOnErrorListener { mp, _, _ ->
                             val guncel = nesil == RadyoTutucu.nesil &&
                                 RadyoTutucu.player === mp
+                            val caliyordu = guncel && RadyoTutucu.caliyor
                             try { mp.release() } catch (_: Exception) { }
                             if (guncel) {
-                                radyoDurumunuSifirla(nesil)
-                                Toast.makeText(context, "Radyo açılamadı",
-                                    Toast.LENGTH_SHORT).show()
+                                val bekleme = radyoKoptu(nesil, caliyordu)
+                                if (bekleme != null) {
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(bekleme)
+                                        if (RadyoTutucu.isteniyor &&
+                                            nesil == RadyoTutucu.nesil) {
+                                            radyoAc(otomatikTekrar = true)
+                                        }
+                                    }
+                                }
                             }
                             true
                         }
                         player.setOnCompletionListener { mp ->
                             val guncel = nesil == RadyoTutucu.nesil &&
                                 RadyoTutucu.player === mp
+                            val caliyordu = guncel && RadyoTutucu.caliyor
                             try { mp.release() } catch (_: Exception) { }
                             if (guncel) {
-                                radyoDurumunuSifirla(nesil)
-                                Toast.makeText(context, "Radyo yayını kesildi",
-                                    Toast.LENGTH_SHORT).show()
+                                val bekleme = radyoKoptu(nesil, caliyordu)
+                                if (bekleme != null) {
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(bekleme)
+                                        if (RadyoTutucu.isteniyor &&
+                                            nesil == RadyoTutucu.nesil) {
+                                            radyoAc(otomatikTekrar = true)
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        // Yayin hata vermeden donarsa (tampon 20
+                        // saniyeden uzun surerse) baglantiyi tazele;
+                        // yoksa ses kesik kalir, radyo acik sanilir.
+                        player.setOnInfoListener { mp, ne, _ ->
+                            if (nesil == RadyoTutucu.nesil &&
+                                RadyoTutucu.player === mp) {
+                                when (ne) {
+                                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                                        if (RadyoTutucu.tamponBaslama == 0L) {
+                                            RadyoTutucu.tamponBaslama =
+                                                System.currentTimeMillis()
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(20_000L)
+                                                if (RadyoTutucu.isteniyor &&
+                                                    nesil == RadyoTutucu.nesil &&
+                                                    RadyoTutucu.player === mp &&
+                                                    RadyoTutucu.tamponBaslama > 0L &&
+                                                    System.currentTimeMillis() -
+                                                        RadyoTutucu.tamponBaslama >= 20_000L) {
+                                                    val caliyordu =
+                                                        RadyoTutucu.caliyor
+                                                    try { mp.release() }
+                                                    catch (_: Exception) { }
+                                                    RadyoTutucu.tamponBaslama = 0L
+                                                    val bekleme =
+                                                        radyoKoptu(nesil, caliyordu)
+                                                    if (bekleme != null) {
+                                                        kotlinx.coroutines.delay(bekleme)
+                                                        if (RadyoTutucu.isteniyor &&
+                                                            nesil == RadyoTutucu.nesil) {
+                                                            radyoAc(otomatikTekrar = true)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    MediaPlayer.MEDIA_INFO_BUFFERING_END ->
+                                        RadyoTutucu.tamponBaslama = 0L
+                                }
+                            }
+                            true
                         }
                         player.prepareAsync()
                     } catch (_: Exception) {
                         if (nesil == RadyoTutucu.nesil) {
                             try { RadyoTutucu.player?.release() }
                             catch (_: Exception) { }
-                            radyoDurumunuSifirla(nesil)
-                            Toast.makeText(context, "Radyo açılamadı",
-                                Toast.LENGTH_SHORT).show()
+                            val bekleme = radyoKoptu(nesil, false)
+                            if (bekleme != null) {
+                                scope.launch {
+                                    kotlinx.coroutines.delay(bekleme)
+                                    if (RadyoTutucu.isteniyor &&
+                                        nesil == RadyoTutucu.nesil) {
+                                        radyoAc(otomatikTekrar = true)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             } catch (_: Exception) {
                 scope.launch {
                     if (nesil == RadyoTutucu.nesil) {
-                        radyoDurumunuSifirla(nesil)
-                        Toast.makeText(context, "Radyo açılamadı",
-                            Toast.LENGTH_SHORT).show()
+                        val bekleme = radyoKoptu(nesil, false)
+                        if (bekleme != null) {
+                            kotlinx.coroutines.delay(bekleme)
+                            if (RadyoTutucu.isteniyor &&
+                                nesil == RadyoTutucu.nesil) {
+                                radyoAc(otomatikTekrar = true)
+                            }
+                        }
                     }
                 }
             }
@@ -1157,8 +1298,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     fun radyoKapat() {
-        // Nesli ilerlet: devam eden PLS/MediaPlayer acilisi gec
-        // kalirsa radyoyu kendiliginden tekrar baslatamaz.
+        // Nesli ilerlet: devam eden PLS/MediaPlayer acilisi ve
+        // bekleyen otomatik yeniden baglanma gec kalirsa radyoyu
+        // kendiliginden tekrar baslatamaz.
+        RadyoTutucu.isteniyor = false
+        RadyoTutucu.deneme = 0
         RadyoTutucu.nesil++
         try { RadyoTutucu.player?.stop(); RadyoTutucu.player?.release() }
         catch (_: Exception) { }
