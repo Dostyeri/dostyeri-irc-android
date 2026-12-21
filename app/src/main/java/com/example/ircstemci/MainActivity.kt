@@ -4027,8 +4027,25 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         ) {
             Text("🔍", fontSize = 22.sp,
                 modifier = Modifier.clickable {
-                    val uyeler = kanalKullanicilari[aktifPencere].orEmpty()
-                        .map { it.trimStart('~', '&', '@', '%', '+') }
+                    // Kanalda o kanalin uyeleri tamamlanir. Ozel
+                    // pencerede kanal uyeleri listesi olmadigi icin
+                    // konusulan nick ile girilen kanallardaki tum
+                    // nickler aday olur; boylece ozelde de nick
+                    // tablama calisir (Ali, 2026-12-21).
+                    val uyeler = if (aktifPencere.startsWith("#") ||
+                        aktifPencere.startsWith("&")) {
+                        kanalKullanicilari[aktifPencere].orEmpty()
+                    } else {
+                        buildList {
+                            if (aktifPencere != "Sunucu" &&
+                                aktifPencere != "Global") {
+                                add(aktifPencere)
+                            }
+                            kanalKullanicilari.values.forEach { addAll(it) }
+                        }
+                    }.map { it.trimStart('~', '&', '@', '%', '+') }
+                        .filter { it.isNotBlank() }
+                        .distinctBy { it.lowercase() }
                         .sortedBy { it.lowercase() }
                     val sonKelime = yazilanMesaj.text.trimEnd().substringAfterLast(' ')
                     val onEk = if (tabOnEk.isNotBlank() &&
