@@ -1669,7 +1669,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         // NOTICE ve oper duyuruları (WALLOPS vb.): sunucu kaynaklı olanlar
         // (gönderen sunucu adı/servis, örn. whois uygulandı bildirimi)
         // her zaman "Sunucu" penceresine; kanal notice'ı kanala,
-        // kullanıcıdan gelen özel notice gönderenin penceresine gider.
+        // kullanıcıdan gelen özel notice, Ali'nin isteğiyle, o an
+        // bakılan pencerede notice olarak görünür (özel açılmaz).
         val noticeKomutu = komut
             .takeIf { it in setOf("NOTICE", "WALLOPS", "GLOBOPS", "CHATOPS", "LOCOPS") }
         if (noticeKomutu != null) {
@@ -1700,12 +1701,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 temizHedef.startsWith("#") || temizHedef.startsWith("&") -> temizHedef
                 noticeKomutu != "NOTICE" -> "Sunucu"
                 sunucudan -> "Sunucu"
-                hedef.equals(aktifNick, ignoreCase = true) -> gonderen
+                hedef.equals(aktifNick, ignoreCase = true) -> aktifPencereAdi
                 else -> "Sunucu"
             }
             // Ozel NOTICE de flood sinirina uyar (servis/Global
             // ve kanal notice'lari haric).
-            if (pencere == gonderen && !sunucudan && !globalMi &&
+            if (hedef.equals(aktifNick, ignoreCase = true) && !sunucudan && !globalMi &&
                 !gonderen.equals(aktifNick, ignoreCase = true) &&
                 ozelPencereFloodMu(gonderen, pencere)) return
             mesajEkle(pencere, "-$gonderen- $metin")
