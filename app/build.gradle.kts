@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         minSdk = 24
-        versionName = "2.3"
+        versionName = "2.4"
     }
 
     // Iki dagitim: site (mevcut paket, GitHub guncelleme uyarisi
@@ -32,7 +32,7 @@ android {
             dimension = "dagitim"
             applicationId = "com.example.ircstemci"
             targetSdk = 34
-            versionCode = 14
+            versionCode = 15
             buildConfigField("boolean", "PLAY_SURUMU", "false")
         }
         create("play") {
