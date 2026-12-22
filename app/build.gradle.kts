@@ -21,7 +21,7 @@ android {
 
     defaultConfig {
         minSdk = 24
-        versionName = "2.4"
+        versionName = "2.4.1"
     }
 
     // Iki dagitim: site (mevcut paket, GitHub guncelleme uyarisi
@@ -32,7 +32,7 @@ android {
             dimension = "dagitim"
             applicationId = "com.example.ircstemci"
             targetSdk = 34
-            versionCode = 15
+            versionCode = 16
             buildConfigField("boolean", "PLAY_SURUMU", "false")
         }
         create("play") {
@@ -40,7 +40,7 @@ android {
             applicationId = "org.dostyeri.rc"
             targetSdk = 36
             // Play'de ilk yukleme: surum kodu 1'den baslar.
-            versionCode = 1
+            versionCode = 2
             buildConfigField("boolean", "PLAY_SURUMU", "true")
         }
     }
