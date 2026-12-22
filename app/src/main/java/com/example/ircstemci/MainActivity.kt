@@ -748,6 +748,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Davet edilecek kullanici: kanal secimi diyalogu acilir.
     var davetHedefi by remember { mutableStateOf<String?>(null) }
+    // Bildirilecek kullanici ve sebebi (Play bildirme sarti).
+    var bildirHedefi by remember { mutableStateOf<String?>(null) }
+    var bildirSebebi by remember { mutableStateOf("") }
     var menuAcik by remember { mutableStateOf(false) }
     var kullanicilarAcik by remember { mutableStateOf(prefs.getBoolean("kullanicilarAcik", false)) }
     var kullaniciGenislik by remember { mutableStateOf(prefs.getInt("kullaniciGenislik", 170)) }
@@ -919,7 +922,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             pilIzniDiyalogu || kanalAyarlariAcik || banListesiAcik ||
             kanallarAcik || aramaAcik || loglarAcik || paletAcik ||
             emojiAcik || hazirAcik || seciliKullanici != null ||
-            onayHareket != null || davetHedefi != null ||
+            onayHareket != null || davetHedefi != null || bildirHedefi != null ||
             banKaldirOnay != null || hazirSilOnay != null ||
             logSilOnay != null || guncellemeBaglanti.isNotBlank()
         if (!mesajGirisiOdakli || kilitli || girisEkrani || diyalogAcik ||
@@ -971,6 +974,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // yenilenince sifirlanip yabanci sifre kayitliyi ezemez.
 
     LaunchedEffect(Unit) {
+        // Play surumunde GitHub guncelleme uyarisi yok;
+        // guncellemeler Play uzerinden gelir.
+        if (BuildConfig.PLAY_SURUMU) return@LaunchedEffect
         try {
             val metin = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val baglanti = java.net.URL(
@@ -1495,6 +1501,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             hazirSilOnay != null -> hazirSilOnay = null
             logSilOnay != null -> logSilOnay = null
             banKaldirOnay != null -> banKaldirOnay = null
+            bildirHedefi != null -> bildirHedefi = null
             davetHedefi != null -> davetHedefi = null
             onayHareket != null -> onayHareket = null
             seciliKullanici != null -> seciliKullanici = null
@@ -1983,6 +1990,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             if (benimYetkim >= 2) { add("Kick"); add("Kick/ban"); add("Ban") }
             add("Ping"); add("PV"); add("Davet et")
             add(if (client.yoksayiliyorMu(hedefHam)) "Yoksaymayı kaldır" else "Yoksay")
+            add("Bildir")
             if (benimYetkim >= 2) {
                 add("Op ver (+o)")
                 if (benimYetkim >= 4) { add("Admin ver (+a)"); add("Kurucu ver (+q)") }
@@ -2029,6 +2037,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 if (hareket == "Kick" || hareket == "Kick/ban" ||
                                         hareket == "Ban") {
                                     onayHareket = hareket to hedefHam
+                                } else if (hareket == "Bildir") {
+                                    bildirSebebi = ""
+                                    bildirHedefi = hedefHam
                                 } else if (hareket == "Davet et") {
                                     // Kullanici zaten bu kanalda; ayni
                                     // kanala davet hata veriyordu.
@@ -2048,6 +2059,66 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             },
             confirmButton = { TextButton(onClick = { seciliKullanici = null }) { Text("Kapat") } }
+        )
+    }
+
+    if (bildirHedefi != null) {
+        val bildirNick = bildirHedefi!!.trim()
+            .trimStart('~', '&', '@', '%', '+')
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { bildirHedefi = null },
+            title = { Text("$bildirNick bildir") },
+            text = {
+                Column {
+                    Text("Sebebi yazın. Bildirim #Operhelp kanalına " +
+                        "ve dostyerirc@dostyeri.org adresine e-posta " +
+                        "olarak gönderilir.",
+                        fontSize = (yaziBoyutu + 3).sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(value = bildirSebebi,
+                        onValueChange = { bildirSebebi = it },
+                        label = { Text("Sebep") },
+                        modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val sebep = bildirSebebi.trim()
+                        .ifBlank { "Sebep belirtilmedi" }
+                    // 1) IRC: #Operhelp kanalina bildirim.
+                    client.mesajVeyaKomutGonder("Sunucu",
+                        "/msg #Operhelp [Bildir] $bildirNick " +
+                        "($aktifPencere): $sebep")
+                    // 2) E-posta uygulamasiyla gonderim.
+                    try {
+                        val posta = Intent(Intent.ACTION_SENDTO,
+                            android.net.Uri.parse(
+                                "mailto:dostyerirc@dostyeri.org"))
+                        posta.putExtra(Intent.EXTRA_SUBJECT,
+                            "DostyeriRC bildirim: $bildirNick")
+                        posta.putExtra(Intent.EXTRA_TEXT,
+                            "Bildirilen nick: $bildirNick\n" +
+                            "Kanal/pencere: $aktifPencere\n" +
+                            "Bildiren nick: ${client.gecerliNick}\n" +
+                            "Sebep: $sebep")
+                        context.startActivity(posta)
+                    } catch (_: Exception) {
+                        Toast.makeText(context,
+                            "E-posta uygulaması bulunamadı; " +
+                            "bildirim #Operhelp kanalına gönderildi",
+                            Toast.LENGTH_LONG).show()
+                    }
+                    bildirHedefi = null
+                }) { Text("Gönder") }
+            },
+            dismissButton = {
+                TextButton(onClick = { bildirHedefi = null }) {
+                    Text("Vazgeç")
+                }
+            }
         )
     }
     if (pilIzniDiyalogu) {
@@ -2679,7 +2750,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             onDismissRequest = { hakkindaAcik = false },
             title = { Text("DostyeriRC") },
             text = { Text("DostYeri.Org sohbet uygulaması\nirc.dostyeri.org") },
-            confirmButton = { TextButton(onClick = { hakkindaAcik = false }) { Text("Kapat") } }
+            confirmButton = { TextButton(onClick = { hakkindaAcik = false }) { Text("Kapat") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW,
+                            android.net.Uri.parse(
+                                "https://www.dostyeri.org/gizlilik-politikasi/")))
+                    } catch (_: Exception) { }
+                }) { Text("Gizlilik Politikası") }
+            }
         )
     }
 
