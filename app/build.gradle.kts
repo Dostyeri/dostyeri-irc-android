@@ -17,14 +17,32 @@ val sabitImzaVar = !keystoreDosyasi.isNullOrBlank() &&
 
 android {
     namespace = "com.example.ircstemci"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.ircstemci"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 14
         versionName = "2.3"
+    }
+
+    // Iki dagitim: site (mevcut paket, GitHub guncelleme uyarisi
+    // acik) ve play (org.dostyeri.rc, targetSdk 36, uyari kapali).
+    flavorDimensions += "dagitim"
+    productFlavors {
+        create("site") {
+            dimension = "dagitim"
+            applicationId = "com.example.ircstemci"
+            targetSdk = 34
+            versionCode = 14
+            buildConfigField("boolean", "PLAY_SURUMU", "false")
+        }
+        create("play") {
+            dimension = "dagitim"
+            applicationId = "org.dostyeri.rc"
+            targetSdk = 36
+            // Play'de ilk yukleme: surum kodu 1'den baslar.
+            versionCode = 1
+            buildConfigField("boolean", "PLAY_SURUMU", "true")
+        }
     }
 
     signingConfigs {
@@ -64,6 +82,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
