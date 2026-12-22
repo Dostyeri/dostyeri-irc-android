@@ -1093,7 +1093,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                             hedefSocket = yeniSocket
                         )
                     }
+                    // Sifre yalnizca istenen nickteyken gonderilir;
+                    // nick askida kalip yedek nickte (nick_) girildiyse
+                    // yanlis nicke sifre denenmez. Istenen nick geri
+                    // alininca NICK isleyicisi identify gonderir.
                     if (nickServSifresi.isNotBlank() &&
+                        aktifNick.equals(istenenNick, true) &&
                         buBaglantiGecerli()) {
                         hamGonder(
                             "PRIVMSG NickServ :IDENTIFY $nickServSifresi",
@@ -1178,10 +1183,11 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 // Otomatik away + nick geri alma: 30 sn'de bir bak.
                 // Away: X dk mesaj yazilmazsa AWAY, yazinca kaldirilir
                 // (mesajVeyaKomutGonder). Ayar kapaliyken away kaldirilir.
-                // Nick geri alma: istenen nick aktiften farkliysa 60 sn'de
-                // bir dene (spam yok; doluysa 433 sessizce yutulur).
+                // Nick geri alma periyodik denenmez: baglanti kopup
+                // nick askida (ghost) kalirsa yedek nickte (nick_)
+                // sakin kalinir; istenen nicki kullanan cikarsa /
+                // nick degistirirse o an bir kez denenir (QUIT/NICK).
                 scope.launch(Dispatchers.IO) {
-                    var sonGeriAlmaDenemesi = 0L
                     var notifySayaci = 0
                     while (yeniSocket.isConnected && !yeniSocket.isClosed &&
                         buNesil == baglantiNesli) {
@@ -1202,13 +1208,6 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         // Notify: 60 sn'de bir ISON ile yokla.
                         notifySayaci++
                         if (notifySayaci % 2 == 0) notifySorgula()
-                        val geriAl = ayarlar?.getBoolean("nickGeriAl", true) ?: true
-                        if (geriAl && kayitTamam &&
-                            !aktifNick.equals(istenenNick, true) &&
-                            System.currentTimeMillis() - sonGeriAlmaDenemesi >= 60_000) {
-                            sonGeriAlmaDenemesi = System.currentTimeMillis()
-                            hamGonder("NICK $istenenNick")
-                        }
                     }
                 }
 
@@ -1734,7 +1733,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 // sadece kanalda nick mention icin.
                 okunmamisIsaretle(pencere)
             }
-            if (gonderen.equals("NickServ", true)) {
+            if (gonderen.equals("NickServ", true) &&
+                aktifNick.equals(istenenNick, true)) {
                 val kucuk = metin.lowercase()
                 if (kucuk.contains("identify") || kucuk.contains("kayıtlı") ||
                     kucuk.contains("kayitli") || kucuk.contains("registered") ||
@@ -1946,7 +1946,18 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             val yeniNick = komutArgumanlari.removePrefix(":").trim()
             if (yeniNick.isNotBlank()) {
                 val kendiNickimiz = eskiNick.equals(aktifNick, true)
-                if (kendiNickimiz) aktifNick = yeniNick
+                if (kendiNickimiz) {
+                    aktifNick = yeniNick
+                    // Istenen nick geri alindiysa sifreyi bir kez
+                    // gonder (yedek nickteyken gonderilmemisti).
+                    if (yeniNick.equals(istenenNick, true) &&
+                        !eskiNick.equals(istenenNick, true) &&
+                        sonNickServSifresi.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            hamGonder("PRIVMSG NickServ :IDENTIFY $sonNickServSifresi")
+                        }
+                    }
+                }
                 // Istenen nicki kullanan kisi nick degistirdiyse nick
                 // bosaldi: hemen geri almayi dene.
                 if (eskiNick.equals(istenenNick, true) &&
