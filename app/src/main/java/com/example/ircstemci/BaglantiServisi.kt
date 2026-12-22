@@ -222,7 +222,11 @@ class BaglantiServisi : Service() {
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .build()
         }
-        startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        } else {
+            startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim)
+        }
         // NOT_STICKY: surec olurse servis tek basina dirilip baglanti
         // yokken "bagli" bildirimi gostermesin; baglanti istemcisi de
         // surecle birlikte olur, dirilen servis bir ise yaramaz.

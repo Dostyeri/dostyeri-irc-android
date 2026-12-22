@@ -987,7 +987,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 baglanti.inputStream.use { sinirliOku(it, 16_384) }
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 15) {
+            if (surum > 16) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
