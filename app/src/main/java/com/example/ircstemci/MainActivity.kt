@@ -4187,16 +4187,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             }
                             kanalKullanicilari.values.forEach { addAll(it) }
                         }
-                    }.map { it.trimStart('~', '&', '@', '%', '+') }
+                    }.map { it.trimStart('~', '&', '@', '%', '+')
+                            .removeSuffix("[SM]").trim() }
                         .filter { it.isNotBlank() }
                         .distinctBy { it.lowercase() }
                         .sortedBy { it.lowercase() }
+                    // Ozelde konusulan nick, ayni harfle baslayan
+                    // baska nickler olsa bile ilk sirada gelir.
+                    val uyelerSirali = if (!aktifPencere.startsWith("#") &&
+                        !aktifPencere.startsWith("&") &&
+                        aktifPencere != "Sunucu" && aktifPencere != "Global") {
+                        val ozelNick = aktifPencere.removeSuffix("[SM]").trim()
+                        listOfNotNull(uyeler.firstOrNull {
+                            it.equals(ozelNick, true) }) +
+                            uyeler.filterNot { it.equals(ozelNick, true) }
+                    } else uyeler
                     val sonKelime = yazilanMesaj.text.trimEnd().substringAfterLast(' ')
                     val onEk = if (tabOnEk.isNotBlank() &&
                         uyeler.any { it.equals(sonKelime.removeSuffix(":"), true) }) tabOnEk
                         else sonKelime
-                    val eslesen = uyeler.filter { it.startsWith(onEk, true) }
-                    if (eslesen.isNotEmpty()) {
+                    val eslesen = uyelerSirali.filter { it.startsWith(onEk, true) }
+                    if (eslesen.isEmpty()) {
+                        Toast.makeText(context, "Nick bulunamadı",
+                            Toast.LENGTH_SHORT).show()
+                    } else {
                         val secilen = eslesen[tabSira % eslesen.size]
                         tabOnEk = onEk
                         tabSira++
@@ -4204,7 +4218,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         val yeniMetin = onceki + secilen + if (onceki.isBlank()) ": " else " "
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
-                }.padding(horizontal = 6.dp, vertical = 8.dp))
+                }.padding(horizontal = 10.dp, vertical = 10.dp))
             Box(modifier = Modifier.weight(1f).height(42.dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
@@ -4216,7 +4230,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
-                    onValueChange = { yazilanMesaj = it; tabSira = 0 },
+                    onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
