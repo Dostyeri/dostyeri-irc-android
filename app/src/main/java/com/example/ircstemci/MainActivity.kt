@@ -902,16 +902,60 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var seciliUstuCizili by remember { mutableStateOf(false) }
     var tabOnEk by remember { mutableStateOf("") }
     var tabSira by remember { mutableStateOf(0) }
-    // Gonderilen mesaj gecmisi (son 50): imlec mesaj girisindeyken
-    // ses ac/kis tuslariyla eski mesajlara donulur (Ali,
-    // 2026-12-20), uzun yazi tekrar yazilmadan hatasi duzeltilir.
-    // Gecmis yalnizca bellekte tutulur, diske yazilmaz.
+    // Gonderilen mesaj gecmisi (pencere basina son 50): imlec
+    // mesaj girisindeyken ses ac/kis tuslariyla eski mesajlara
+    // donulur (Ali, 2026-12-20), uzun yazi tekrar yazilmadan
+    // hatasi duzeltilir. Gecmis pencere bazlidir (Ali,
+    // 2026-12-22): her kanal/ozel/Sunucu penceresi yalnizca kendi
+    // penceresinde gonderilenleri hatirlar; bir kanalda yazilan
+    // son mesaj baska kanalda son mesaj olarak gelmez. Anahtar
+    // pencere adinin kucuk harfli hali. Gecmis yalnizca bellekte
+    // tutulur, diske yazilmaz.
     // gecmisSira null ise gezinilmiyor demektir; gezinmeye
     // baslarken o anki taslak saklanir, ses kis ile en yeninin
-    // otesine gecince taslak geri gelir.
-    var gonderilenGecmis by remember { mutableStateOf<List<String>>(emptyList()) }
+    // otesine gecince taslak geri gelir. Gezinme durumu hangi
+    // pencereye aitse gecmisPencere onu tutar; baska pencerede
+    // ses tusuna basilirsa gezinme o pencerenin gecmisinden
+    // bastan baslar, onceki pencerenin sirasi/taslagi karismaz.
+    var gonderilenGecmisler by remember {
+        mutableStateOf<Map<String, List<String>>>(emptyMap())
+    }
     var gecmisSira by remember { mutableStateOf<Int?>(null) }
     var gecmisTaslak by remember { mutableStateOf("") }
+    var gecmisPencere by remember { mutableStateOf<String?>(null) }
+    // Ozel pencere karsi tarafin nick degisimiyle yeniden
+    // adlandirilirsa o pencerenin gecmisi yeni ada tasinir.
+    // Yeni adla acik baska pencere varsa gecmisler birlesir
+    // (eski pencereninkiler once, mesaj birlestirmesiyle ayni
+    // sira), ust uste ayni yazi iki kez kalmaz, son 50 tutulur.
+    // Birlesmede gezinme sifirlanir; salt ad degisiminde
+    // gezinme yeni adla surer.
+    fun gecmisiTasi(eskiAd: String, yeniAd: String) {
+        val eskiAnahtar = eskiAd.lowercase()
+        val yeniAnahtar = yeniAd.lowercase()
+        if (eskiAnahtar == yeniAnahtar) return
+        val eskiListe = gonderilenGecmisler[eskiAnahtar]
+        if (eskiListe == null) {
+            if (gecmisPencere == eskiAnahtar) gecmisPencere = yeniAnahtar
+            return
+        }
+        val hedefListe = gonderilenGecmisler[yeniAnahtar].orEmpty()
+        val birlesik = (eskiListe + hedefListe)
+            .fold(mutableListOf<String>()) { liste, metin ->
+                if (liste.lastOrNull() != metin) liste.add(metin)
+                liste
+            }.takeLast(50)
+        gonderilenGecmisler = gonderilenGecmisler - eskiAnahtar +
+            (yeniAnahtar to birlesik)
+        if (hedefListe.isEmpty()) {
+            if (gecmisPencere == eskiAnahtar) gecmisPencere = yeniAnahtar
+        } else if (gecmisPencere == eskiAnahtar ||
+            gecmisPencere == yeniAnahtar) {
+            gecmisSira = null
+            gecmisTaslak = ""
+            gecmisPencere = null
+        }
+    }
     var mesajGirisiOdakli by remember { mutableStateOf(false) }
     fun gecmisteGezin(yon: Int): Boolean {
         // Ayarlar ya da herhangi bir diyalog/menu acikken ses
@@ -925,31 +969,40 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             onayHareket != null || davetHedefi != null || bildirHedefi != null ||
             banKaldirOnay != null || hazirSilOnay != null ||
             logSilOnay != null || guncellemeBaglanti.isNotBlank()
+        // Yalnizca aktif pencerenin gecmisi: o pencerede hic
+        // mesaj gonderilmemisse ses tusu normal ses isini yapar.
+        val anahtar = aktifPencere.lowercase()
+        val gecmis = gonderilenGecmisler[anahtar].orEmpty()
         if (!mesajGirisiOdakli || kilitli || girisEkrani || diyalogAcik ||
-            gonderilenGecmis.isEmpty()) return false
-        val sira = gecmisSira
+            gecmis.isEmpty()) return false
+        // Gezinme baska pencerede basladiysa bu pencerede
+        // gezinilmiyor sayilir; ses ac bu pencerenin son
+        // gonderileninden baslar, ses kis normal isini yapar.
+        val sira = if (gecmisPencere == anahtar) gecmisSira else null
         if (yon > 0) {
             // Ses ac: bir eski mesaj (en eskide durur).
             val yeniSira = if (sira == null) {
                 gecmisTaslak = yazilanMesaj.text
-                gonderilenGecmis.lastIndex
+                gecmisPencere = anahtar
+                gecmis.lastIndex
             } else (sira - 1).coerceAtLeast(0)
             gecmisSira = yeniSira
-            val metin = gonderilenGecmis[yeniSira]
+            val metin = gecmis[yeniSira]
             yazilanMesaj = TextFieldValue(metin, TextRange(metin.length))
         } else {
             // Ses kis: bir yeni mesaj. Gezinmiyorsak tus serbest,
             // normal ses kisma isini yapar.
             if (sira == null) return false
-            if (sira >= gonderilenGecmis.lastIndex) {
+            if (sira >= gecmis.lastIndex) {
                 gecmisSira = null
+                gecmisPencere = null
                 yazilanMesaj = TextFieldValue(gecmisTaslak,
                     TextRange(gecmisTaslak.length))
                 gecmisTaslak = ""
             } else {
                 val yeniSira = sira + 1
                 gecmisSira = yeniSira
-                val metin = gonderilenGecmis[yeniSira]
+                val metin = gecmis[yeniSira]
                 yazilanMesaj = TextFieldValue(metin, TextRange(metin.length))
             }
         }
@@ -1556,6 +1609,25 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
             pencereler.firstOrNull { it.equals(ad, true) }
                 ?.takeIf { it != aktifPencere }
+        }
+        // Kaybolan her pencere adini zincirden takip et:
+        // yeniden adlandirilan ozel pencerenin (aktif olsun
+        // olmasin) gonderilen mesaj gecmisi yeni ada tasinir.
+        // Zincirde karsiligi olmayan kaybolma kapanmadir,
+        // gecmisine dokunulmaz (ayni adla yeniden acilirsa
+        // kendi gecmisiyle gelir).
+        for (oncekiAd in oncekiPencereler) {
+            if (pencereler.any { it.equals(oncekiAd, true) }) continue
+            var ad = oncekiAd
+            val ziyaretEdilen = mutableSetOf<String>()
+            while (ziyaretEdilen.add(ad.lowercase())) {
+                ad = client.pencereAdiDegisimHaritasi()[ad.lowercase()]
+                    ?: break
+            }
+            val hedef = pencereler.firstOrNull { it.equals(ad, true) }
+            if (hedef != null && !hedef.equals(oncekiAd, true)) {
+                gecmisiTasi(oncekiAd, hedef)
+            }
         }
         if (yenidenAdlandirilan != null) {
             aktifPencere = yenidenAdlandirilan
@@ -4357,16 +4429,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     client.mesajVeyaKomutGonder(aktifPencere,
                         renkKodu + bicimKodu + yazilanMesaj.text)
                     // Gonderilen yazi (renk/bicim kodu olmadan, yazildigi
-                    // gibi) gecmise girer; ayni yazi ust uste iki kez
+                    // gibi) yazildigi pencerenin gecmisine girer
+                    // (komutlar da); ayni yazi ust uste iki kez
                     // girmez. Gezinme sifirlanir.
                     val gonderilen = yazilanMesaj.text
+                    val gecmisAnahtari = aktifPencere.lowercase()
+                    val pencereGecmisi =
+                        gonderilenGecmisler[gecmisAnahtari].orEmpty()
                     if (gonderilen.isNotBlank() &&
-                        gonderilenGecmis.lastOrNull() != gonderilen) {
-                        gonderilenGecmis =
-                            (gonderilenGecmis + gonderilen).takeLast(50)
+                        pencereGecmisi.lastOrNull() != gonderilen) {
+                        gonderilenGecmisler = gonderilenGecmisler +
+                            (gecmisAnahtari to
+                                (pencereGecmisi + gonderilen).takeLast(50))
                     }
                     gecmisSira = null
                     gecmisTaslak = ""
+                    gecmisPencere = null
                     yazilanMesaj = TextFieldValue("")
                     }
                 }.padding(horizontal = 12.dp, vertical = 8.dp))
