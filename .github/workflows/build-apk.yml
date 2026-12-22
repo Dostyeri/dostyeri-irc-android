@@ -22,6 +22,11 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Install Android SDK 36 (Play target)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+
       - name: Decode signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -36,10 +41,22 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: dostyeri
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleSiteRelease bundlePlayRelease
+
+      - name: Keep site APK name stable
+        run: |
+          mkdir -p app/build/outputs/apk/release
+          cp app/build/outputs/apk/site/release/app-site-release.apk \
+            app/build/outputs/apk/release/app-release.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload Play AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-play-aab
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
