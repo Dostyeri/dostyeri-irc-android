@@ -505,6 +505,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun pencereAdiDegisimHaritasi(): Map<String, String> =
         pencereAdiDegisimleri
 
+    // Ali (2026-12-24): ozel mesaj uyarisi Sunucu'ya kisi basina
+    // yalnizca ilk seferde yazilir; sonrasi sekme yanip soner.
+    private val ozelUyariVerilenler = mutableSetOf<String>()
     private val _okunmamis = MutableStateFlow<Set<String>>(emptySet())
     val okunmamis: StateFlow<Set<String>> = _okunmamis.asStateFlow()
     private val _vurgulu = MutableStateFlow<Set<String>>(emptySet())
@@ -1800,9 +1803,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     bildirimYayinla(pencere, gonderen, mention = false)
                 }
                 if (!ctcpMi && !aktifPencereMi(pencere) &&
-                    _okunmamis.value.none { it.equals(pencere, ignoreCase = true) }) {
-                    // Uyari satiri sadece Sunucu penceresine yazilir;
-                    // kanallara/ozel pencerelere (ve loglarina) gitmez.
+                    ozelUyariVerilenler.add(pencere.lowercase())) {
+                    // Uyari satiri sadece Sunucu penceresine, kisi
+                    // basina ilk seferde yazilir.
                     mesajEkle("Sunucu", "** $gonderen'den yeni özel mesaj")
                 }
             } else if (nickGeciyorMu(metin) &&
