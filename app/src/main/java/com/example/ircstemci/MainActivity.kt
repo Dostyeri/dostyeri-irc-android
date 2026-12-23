@@ -3766,10 +3766,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 contentType = { "mesaj" }) { (_, satirMetni) ->
                                 Text(satirMetni,
                                     fontSize = yaziBoyutu.sp,
+                                    lineHeight = (yaziBoyutu * 1.15f).sp,
                                     color = if (sohbetKoyu)
                                         Color(0xFFE0E0E0) else Color.Black,
                                     modifier = Modifier.fillMaxWidth()
-                                        .padding(vertical = 2.dp))
+                                        .padding(vertical = 1.dp))
                             }
                         }
                     }
@@ -3958,14 +3959,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             aktifGmNickler, sohbetKoyu, aktifDjNickler,
                             aktifTacNickler, aktifKalkanNickler)
                     }
-                    Text(islenmisMetin, fontSize = yaziBoyutu.sp, color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
+                    Text(islenmisMetin, fontSize = yaziBoyutu.sp,
+                        lineHeight = (yaziBoyutu * 1.15f).sp,
+                        color = if (sohbetKoyu) Color(0xFFE0E0E0) else Color.Black,
                         modifier = Modifier.fillMaxWidth()
                             .combinedClickable(onClick = { }, onLongClick = {
                                 val panoya = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 panoya.setPrimaryClip(ClipData.newPlainText("DostyeriRC", renkliMetin(satir).text))
                                 Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
                             })
-                            .padding(vertical = 2.dp))
+                            .padding(vertical = 1.dp))
                 }
             }
             if (aktifMesajlar.isEmpty() &&
