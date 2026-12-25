@@ -815,9 +815,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var geceModu by remember { mutableStateOf(prefs.getBoolean("gece", false)) }
     var pilIzniDiyalogu by remember { mutableStateOf(false) }
     var yedekNick by remember { mutableStateOf(prefs.getString("yedekNick", "")!!) }
+    var nickGeriAlAcik by remember { mutableStateOf(prefs.getBoolean("nickGeriAl", true)) }
     var otoAwayAcik by remember { mutableStateOf(prefs.getBoolean("otoAway", true)) }
     var otoAwayDakika by remember { mutableStateOf(prefs.getInt("otoAwayDakika", 10)) }
-    var nickGeriAlAcik by remember { mutableStateOf(prefs.getBoolean("nickGeriAl", true)) }
     var notifyNickler by remember { mutableStateOf(prefs.getString("notifyNickler", "")!!) }
     var kickGeriGirAcik by remember { mutableStateOf(prefs.getBoolean("kickGeriGir", true)) }
     var kanalAyarlariAcik by remember { mutableStateOf(false) }
@@ -1040,7 +1040,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 baglanti.inputStream.use { sinirliOku(it, 16_384) }
             }
             val surum = Regex("\"surum\"\\s*:\\s*(\\d+)").find(metin)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            if (surum > 16) {
+            if (surum > 17) {
                 guncellemeBaglanti = Regex("\"baglanti\"\\s*:\\s*\"([^\"]+)\"")
                     .find(metin)?.groupValues?.get(1) ?: ""
             }
@@ -1049,12 +1049,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     fun ircAyarlariniKaydet(senkron: Boolean = false): Boolean {
         val editor = prefs.edit()
             .putString("nick", nick).putString("yedekNick", yedekNick)
+            .putBoolean("nickGeriAl", nickGeriAlAcik)
             .putString("operNick", operNick)
             .putString("adres", sunucuAdres)
             .putString("port", sunucuPort)
             .putString("kanallar", otoKanallar)
             .putBoolean("ssl", sslKullan)
-            .putBoolean("nickGeriAl", nickGeriAlAcik)
             .putString("notifyNickler", notifyNickler)
             .putBoolean("kickGeriGir", kickGeriGirAcik)
             .putBoolean("otoAway", otoAwayAcik)
