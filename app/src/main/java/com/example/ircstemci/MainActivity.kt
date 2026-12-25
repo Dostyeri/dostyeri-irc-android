@@ -35,8 +35,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -75,6 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -743,6 +748,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // donmesin, yanindaki pencereye gitsin).
     var oncekiPencereler by remember { mutableStateOf(pencereler) }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
+    // Mesaj kutusu tek satir kalir ama uzun metinde yatay kayar.
+    // Tek basina singleLine BasicTextField, klavyede bosluk tusuna
+    // basili tutup imleci kaydirirken de ekrandan imlec tutamacini
+    // suruklerken de metni imlecin arkasindan kaydirmiyordu; imlec
+    // kutunun gorunen kenarina gelince basa/sona ulasilamiyordu
+    // (Ali, 2026-12-25). Bu yuzden kaydirma disaridan yapilir ve
+    // imlec her zaman gorunen alanda tutulur (asagidaki etki).
+    val mesajKaydirmaDurumu = rememberScrollState()
+    var mesajKutusuGenislikPx by remember { mutableIntStateOf(0) }
+    var imlecBasX by remember { mutableFloatStateOf(0f) }
+    var imlecSonX by remember { mutableFloatStateOf(0f) }
+    var oncekiSecim by remember { mutableStateOf(TextRange(0)) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -760,6 +777,37 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val yogunluk = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val klavyeAcik by remember { derivedStateOf { imeInsets.getBottom(yogunluk) > 0 } }
+    // Imlec (yazarken, bosluk tusuyla kaydirirken, tutamactan
+    // suruklerken, nick tamamlama/emoji/gecmisle programatik
+    // tasinirken) gorunen alanin kenarina yaklasinca kutu imleci
+    // takip ederek kayar; boylece uzun mesajda da imlec metnin
+    // basina ve sonuna ulasabilir. Secim araliginda hangi ucun
+    // suruklendigi onceki secimle karsilastirilarak bulunur.
+    // Kullanici metni parmagiyla elle kaydirirsa secim degismedigi
+    // icin bu etki calismaz ve kaydirma oldugu yerde kalir.
+    LaunchedEffect(yazilanMesaj.selection, imlecBasX, imlecSonX,
+        mesajKutusuGenislikPx) {
+        if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
+        val secim = yazilanMesaj.selection
+        val aktifX = when {
+            secim.collapsed -> imlecBasX
+            secim.start != oncekiSecim.start -> imlecBasX
+            else -> imlecSonX
+        }
+        oncekiSecim = secim
+        val kenar = with(yogunluk) { 32.dp.toPx() }
+        val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
+        val gorunenSon = gorunenBas + mesajKutusuGenislikPx
+        val hedef = when {
+            aktifX < gorunenBas + kenar -> (aktifX - kenar).toInt()
+            aktifX > gorunenSon - kenar ->
+                (aktifX - mesajKutusuGenislikPx + kenar).toInt()
+            else -> mesajKaydirmaDurumu.value
+        }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
+        if (hedef != mesajKaydirmaDurumu.value) {
+            mesajKaydirmaDurumu.scrollTo(hedef)
+        }
+    }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
     // Kullanici listesi cekmecesi: surukleme/animasyon sirasinda
     // panelin gorunen toplam genisligi (tutamac + liste, dp).
@@ -4383,6 +4431,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
                 }
+                // Alan, gorunen kutu genisliginden dar olamaz (bosken
+                // de dokunma alani tam genisliktir); metin uzadikca
+                // alan metin kadar genisler ve yatay kaydirma ile
+                // imlecin oldugu kisim gosterilir.
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()
+                    .onSizeChanged { mesajKutusuGenislikPx = it.width }) {
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
                     onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
@@ -4392,7 +4446,23 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         color = if (geceModu) Color.White else Color.Black),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(
                         if (geceModu) Color.White else Color.Black),
-                    modifier = Modifier.fillMaxWidth()
+                    onTextLayout = { duzen ->
+                        val uzunluk = duzen.layoutInput.text.length
+                        val basX = duzen.getCursorRect(
+                            yazilanMesaj.selection.start
+                                .coerceIn(0, uzunluk)).left
+                        val sonX = duzen.getCursorRect(
+                            yazilanMesaj.selection.end
+                                .coerceIn(0, uzunluk)).left
+                        if (kotlin.math.abs(basX - imlecBasX) > 0.5f) {
+                            imlecBasX = basX
+                        }
+                        if (kotlin.math.abs(sonX - imlecSonX) > 0.5f) {
+                            imlecSonX = sonX
+                        }
+                    },
+                    modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
+                        .widthIn(min = maxWidth)
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
@@ -4405,6 +4475,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 else -> false
                             }
                         })
+                }
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
