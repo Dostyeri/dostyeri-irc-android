@@ -2498,7 +2498,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         "** /part [#kanal] - kanaldan çık / pencereyi kapat",
                         "** /msg nick mesaj - özel mesaj gönder",
                         "** /msg #kanal mesaj - kanala mesaj gönder",
-                        "** /query nick - özel pencere aç",
+                        "** /query nick (/q nick) - özel pencere aç",
                         "** /nick yeniNick - nick değiştir",
                         "** /whois nick - kullanıcı bilgisi",
                         "** /list - kanal listesi",
@@ -2569,10 +2569,13 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 "voice" -> if (aktifPencere.startsWith("#") && arg.isNotBlank()) {
                     hamGonder("MODE $aktifPencere +v $arg")
                 }
-                "msg", "query", "pv" -> {
+                "msg", "query", "q", "pv" -> {
                     val hedef = arg.substringBefore(" ")
                     val mesaj = arg.substringAfter(" ", missingDelimiterValue = "")
-                    if (hedef.isNotBlank()) {
+                    if (hedef.isBlank()) {
+                        mesajEkle(aktifPencere,
+                            "** Kullanım: /q nick [mesaj]")
+                    } else {
                         // /msg #kanal mesaj: ozel pencere acilmaz,
                         // mesaj kanala gider ve kanal penceresine duser.
                         pencereEkle(hedef)
