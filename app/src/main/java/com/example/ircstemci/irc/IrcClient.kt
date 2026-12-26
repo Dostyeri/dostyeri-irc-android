@@ -1980,9 +1980,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         }
                     }
                 }
-                // Istenen nicki kullanan kisi nick degistirdiyse nick
-                // bosaldi: hemen geri almayi dene.
-                if (eskiNick.equals(istenenNick, true) &&
+                // Istenen nicki kullanan baska kisi nick degistirdiyse
+                // nick bosaldi: geri almayi dene. Kendi nickimiz
+                // bot/servis tarafindan degistirildiyse hic denenmez;
+                // yoksa bot degistirdikce geri alma dongusu olur.
+                if (!kendiNickimiz &&
+                    eskiNick.equals(istenenNick, true) &&
                     !aktifNick.equals(istenenNick, true)) {
                     nickGeriAlmayiDene()
                 }
