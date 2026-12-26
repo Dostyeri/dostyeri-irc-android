@@ -1894,6 +1894,12 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             kanallarAcik = true
         }
     }
+    // /q nick: dogrudan o nickin penceresine gec.
+    LaunchedEffect(client) {
+        client.pencereGecisIstekleri.collect { hedef ->
+            aktifPencere = hedef
+        }
+    }
     val globalMesaj by client.globalMesaj.collectAsState()
     val nickSifreIstegi by client.nickSifreIstegi.collectAsState()
     LaunchedEffect(nickSifreIstegi) {
