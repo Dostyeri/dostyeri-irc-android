@@ -843,6 +843,25 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private var istenenNick: String = DostYeriVarsayilan.VARSAYILAN_NICK
     private var yedekNick: String = ""
     private var yedekDenendi = false
+    // Nick geri alma dongu korumasi: bot/servis nicki tekrar tekrar
+    // degistirirse uygulama her seferinde geri almaya calisip
+    // donguye girer. 2 dakika icinde en fazla 2 deneme yapilir,
+    // sonrasi sessizce birakilir (aktif nick aynen kalir).
+    private val nickGeriAlmaZamanlari = mutableListOf<Long>()
+    private fun nickGeriAlmayiDene() {
+        if (!(ayarlar?.getBoolean("nickGeriAl", true) ?: true)) return
+        val simdi = System.currentTimeMillis()
+        val izinVar = synchronized(nickGeriAlmaZamanlari) {
+            nickGeriAlmaZamanlari.removeAll { simdi - it > 120_000 }
+            if (nickGeriAlmaZamanlari.size >= 2) false
+            else {
+                nickGeriAlmaZamanlari.add(simdi)
+                true
+            }
+        }
+        if (izinVar)
+            scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
+    }
     // Nick dolu (433) sirasinda denenen nickler (kucuk harf):
     // asil -> yedek -> asil_ -> asil__ ... Ayni nick ikinci kez
     // denenmez (yedek, asil_ ile ayniysa bile sira ilerler).
@@ -1964,9 +1983,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 // Istenen nicki kullanan kisi nick degistirdiyse nick
                 // bosaldi: hemen geri almayi dene.
                 if (eskiNick.equals(istenenNick, true) &&
-                    !aktifNick.equals(istenenNick, true) &&
-                    (ayarlar?.getBoolean("nickGeriAl", true) ?: true)) {
-                    scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
+                    !aktifNick.equals(istenenNick, true)) {
+                    nickGeriAlmayiDene()
                 }
                 ekNickDegisti(eskiNick, yeniNick)
                 // Karsi tarafin ozel penceresi yeni nicki alsin;
@@ -2017,9 +2035,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             // Istenen nicki kullanan kisi ciktiysa nick bosaldi:
             // hemen geri almayi dene.
             if (nick.equals(istenenNick, true) &&
-                !aktifNick.equals(istenenNick, true) &&
-                (ayarlar?.getBoolean("nickGeriAl", true) ?: true)) {
-                scope.launch(Dispatchers.IO) { hamGonder("NICK $istenenNick") }
+                !aktifNick.equals(istenenNick, true)) {
+                nickGeriAlmayiDene()
             }
             val sebep = satir.substringAfter(" :", missingDelimiterValue = "")
                 .replace(Regex("\u0003\\d{0,2}(,\\d{0,2})?"), "")
