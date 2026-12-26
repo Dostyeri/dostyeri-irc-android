@@ -671,6 +671,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private val kanalListesiAcKuyrugu = Channel<Unit>(Channel.BUFFERED)
     val kanalListesiAcIstekleri: Flow<Unit> =
         kanalListesiAcKuyrugu.receiveAsFlow()
+    // /q nick: arayuz dogrudan o nickin penceresine gecsin.
+    private val pencereGecisKuyrugu = Channel<String>(Channel.BUFFERED)
+    val pencereGecisIstekleri: Flow<String> =
+        pencereGecisKuyrugu.receiveAsFlow()
     private val kanalListesiKilidi = Any()
     private val kanalListesiTamponu = linkedMapOf<String, KanalBilgisi>()
     private var kanalListesiNesli = 0
@@ -2579,6 +2583,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         // /msg #kanal mesaj: ozel pencere acilmaz,
                         // mesaj kanala gider ve kanal penceresine duser.
                         pencereEkle(hedef)
+                        // /q, /query, /pv: dogrudan o pencereye gec.
+                        // /msg yerinde kalir (mIRC davranisi).
+                        if (komut != "msg" &&
+                            !hedef.startsWith("#") && !hedef.startsWith("&")) {
+                            pencereGecisKuyrugu.trySend(hedef)
+                        }
                         if (mesaj.isNotBlank()) {
                             privmsgGonder(hedef,
                                 GulenYuzler.isareteCevir(mesaj))
