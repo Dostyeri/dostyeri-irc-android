@@ -96,6 +96,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
@@ -771,6 +774,20 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var imlecParmakX by remember { mutableFloatStateOf(0f) }
     var imlecParmakBaslangicX by remember { mutableFloatStateOf(0f) }
     var imlecParmakBaslangicZamani by remember { mutableStateOf(0L) }
+    // Tutamac suruklemesi ayri pencerede (popup) oldugu icin
+    // parmak izleme onu gormez; tutamacla secim degisimi
+    // onValueChange'den anlasilir. Kenar kaydirma ve balon bu
+    // sinyalle de calisir (Ali, 2026-12-28: yazi kaymiyor,
+    // balon kesiliyor).
+    var sonSecimYonu by remember { mutableIntStateOf(0) }
+    var balonSonZaman by remember { mutableStateOf(0L) }
+    var balonAcik by remember { mutableStateOf(false) }
+    LaunchedEffect(balonSonZaman) {
+        if (balonSonZaman == 0L) return@LaunchedEffect
+        balonAcik = true
+        delay(1200)
+        balonAcik = false
+    }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -831,19 +848,42 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // gorunur. Yanlislikla calismamasi icin parmagin once
     // suruklenmis (yer degistirmis) ve kisa bir sure basili
     // kalmis olmasi gerekir; kenara tek dokunus imleci tasimaz.
-    LaunchedEffect(imlecParmakBasili) {
-        if (!imlecParmakBasili) return@LaunchedEffect
-        val kenar = with(yogunluk) { 56.dp.toPx() }
-        val suruklemeEsigi = with(yogunluk) { 12.dp.toPx() }
-        while (imlecParmakBasili) {
-            delay(60)
+    // Kenarda bekleyen surukleme: parmak/tutamac kutunun
+    // kenarina yakin tutuldukca imlec o yone adim adim gider,
+    // yazi da yukaridaki etkiyle imlecin arkasindan kayar;
+    // boylece birakilmadan metnin basina/sonuna ulasilir ve
+    // imlecin durdugu yer hep gorunur. Iki sinyal var: kutu
+    // uzerinde parmak (izlenir) ve tutamacla secim degisimi
+    // (onValueChange; tutamac ayri pencerede oldugu icin
+    // parmak izleme onu gormez, Ali 2026-12-28 yazi
+    // kaymiyordu). Sartlar gevsek: kisa surukleme yeter,
+    // bekleme suresi yok. Tutamac yolu, son kullanici secim
+    // degisiminden 1,2 sn sonrasina kadar ilerler; programatik
+    // ilerleme bu sureyi uzatmaz, birakinca kendiliginden durur.
+    LaunchedEffect(Unit) {
+        val kenar = with(yogunluk) { 64.dp.toPx() }
+        val suruklemeEsigi = with(yogunluk) { 6.dp.toPx() }
+        while (true) {
+            delay(45)
             if (mesajKutusuGenislikPx <= 0) continue
-            if (System.currentTimeMillis() - imlecParmakBaslangicZamani < 350) continue
-            if (kotlin.math.abs(imlecParmakX - imlecParmakBaslangicX) < suruklemeEsigi) continue
-            val yon = when {
-                imlecParmakX < kenar -> -1
-                imlecParmakX > mesajKutusuGenislikPx - kenar -> 1
-                else -> 0
+            var yon = 0
+            if (imlecParmakBasili &&
+                kotlin.math.abs(imlecParmakX - imlecParmakBaslangicX) >= suruklemeEsigi) {
+                yon = when {
+                    imlecParmakX < kenar -> -1
+                    imlecParmakX > mesajKutusuGenislikPx - kenar -> 1
+                    else -> 0
+                }
+            }
+            if (yon == 0 && sonSecimYonu != 0 &&
+                System.currentTimeMillis() - balonSonZaman < 1200) {
+                val imlecEkranX = aktifImlecX - mesajKaydirmaDurumu.value
+                yon = when {
+                    sonSecimYonu < 0 && imlecEkranX < kenar -> -1
+                    sonSecimYonu > 0 &&
+                        imlecEkranX > mesajKutusuGenislikPx - kenar -> 1
+                    else -> 0
+                }
             }
             if (yon == 0) continue
             val secim = yazilanMesaj.selection
@@ -4538,7 +4578,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }) {
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
-                    onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
+                    onValueChange = { yeni ->
+                        // Metin ayni, secim degisti: tutamac/
+                        // bosluk tusuyla imlec tasiniyor. Yon ve
+                        // zaman kenar kaydirma + balon icin saklanir.
+                        if (yeni.text == yazilanMesaj.text &&
+                            yeni.selection != yazilanMesaj.selection) {
+                            sonSecimYonu = when {
+                                yeni.selection.end > yazilanMesaj.selection.end -> 1
+                                yeni.selection.end < yazilanMesaj.selection.end -> -1
+                                yeni.selection.start > yazilanMesaj.selection.start -> 1
+                                else -> -1
+                            }
+                            balonSonZaman = System.currentTimeMillis()
+                        }
+                        yazilanMesaj = yeni; tabSira = 0; tabOnEk = ""
+                    },
                     singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
@@ -4585,18 +4640,38 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
                 // Buyutec balonu: surukleme sirasinda imlecin
                 // cevresindeki yazi buyuk gosterilir, imlec yeri
-                // isaretlidir (Ali, 2026-12-27). Modifier.magnifier
-                // tek satirlik kaydirilabilir alanda parmak
-                // konumunu ayrica takip ister ve eski Android'de
-                // calismaz; balon her surumde ayni gorunur.
-                if (imlecParmakBasili && yazilanMesaj.text.isNotEmpty()) {
+                // pembe cizgiyle isaretlidir (Ali, 2026-12-27).
+                // Balon sabit genisliktedir ve yatay konumu kutu
+                // icinde kalacak sekilde sinirlanir; onceki hali
+                // solda kesiliyordu (Ali, 2026-12-28). Icinde
+                // emoji yoktur. Modifier.magnifier tek satirlik
+                // kaydirilabilir alanda parmak konumunu ayrica
+                // takip ister ve eski Android'de calismaz; balon
+                // her surumde ayni gorunur.
+                val parmakSurukleniyor = imlecParmakBasili &&
+                    kotlin.math.abs(imlecParmakX - imlecParmakBaslangicX) >=
+                        with(yogunluk) { 6.dp.toPx() }
+                if ((parmakSurukleniyor || balonAcik) &&
+                    yazilanMesaj.text.isNotEmpty()) {
                     val imlec = yazilanMesaj.selection.end
                         .coerceIn(0, yazilanMesaj.text.length)
                     val bas = (imlec - 10).coerceAtLeast(0)
                     val son = (imlec + 10)
                         .coerceAtMost(yazilanMesaj.text.length)
-                    Box(modifier = Modifier.align(Alignment.TopCenter)
-                        .offset(y = (-54).dp)
+                    val balonGenislik = minOf(280.dp,
+                        with(yogunluk) { mesajKutusuGenislikPx.toDp() })
+                    val merkezPx = if (imlecParmakBasili) imlecParmakX
+                        else aktifImlecX - mesajKaydirmaDurumu.value
+                    val balonPx = with(yogunluk) { balonGenislik.toPx() }
+                    val balonXPx = (merkezPx - balonPx / 2f).coerceIn(
+                        0f, (mesajKutusuGenislikPx - balonPx).coerceAtLeast(0f))
+                    Box(modifier = Modifier.align(Alignment.TopStart)
+                        .offset(x = with(yogunluk) { balonXPx.toDp() },
+                            y = (-54).dp)
+                        .width(balonGenislik)
+                        .zIndex(1f)
+                        .shadow(4.dp,
+                            androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
                         .background(if (geceModu) Color(0xFF333333)
                             else Color.White,
                             androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
@@ -4608,7 +4683,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             withStyle(SpanStyle(color = Color(0xFFE91E63),
                                 fontWeight = FontWeight.Bold)) { append("|") }
                             append(yazilanMesaj.text.substring(imlec, son))
-                        }, fontSize = 20.sp, maxLines = 1,
+                        }, fontSize = 19.sp, maxLines = 1, softWrap = false,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
                             color = if (geceModu) Color.White else Color.Black)
                     }
                 }
