@@ -819,25 +819,52 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // kaydiriyordu; imlec basa/sona zipliyor gorunuyordu
     // (Ali, 2026-12-27). Imlec gorunen alanin icindeyken hic
     // kaydirilmaz, yalnizca disari cikinca en az miktarda kayar.
-    LaunchedEffect(aktifImlecX, mesajKutusuGenislikPx) {
+    // maxValue da anahtar: metin uzayinca kaydirilabilir alan
+    // buyur; hedef onceki karede eski maxValue ile kisilmis
+    // olabilir, alan buyuyunce etki yeniden calisip tamamlar.
+    LaunchedEffect(aktifImlecX, mesajKutusuGenislikPx,
+        mesajKaydirmaDurumu.maxValue) {
         if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
-        // Kenar payi buyuk tutulur ve imlec kenara yaklasinca da
-        // kaydirilir; yalnizca disari cikinca kaydirinca imlec
-        // sonda kutunun yuvarlak kosesinin/pedinin altinda
-        // kayboluyordu (Ali, 2026-12-27 video). Altta metin
-        // alaninin sonuna ayni pay kadar bosluk eklenir, yoksa
-        // kaydirma en sona dayaninca pay birakilamiyordu.
-        val kenar = with(yogunluk) { 48.dp.toPx() }
+        // Titreme (Ali, 2026-12-28): onceki hali her tusta
+        // imleci tam kenar payina oturtuyordu; yazi once eski
+        // kaydirma ile cizilip sonraki karede kaydirma
+        // uygulaninca imlec ve yazi titriyordu. Cozum
+        // hysteresis: tetik payi ile hedef payi farkli.
+        // Imlec kenara 48dp yaklasinca kaydirilir ama 96dp
+        // payla oturtulur; boylece her tusta degil, arada
+        // bir toplu kayar. Kutu darsa hedef payi kutunun
+        // ucte birini gecmez (iki yon birbirini tetiklemez).
+        // Kenar payi buyuk tutulur; yalnizca disari cikinca
+        // kaydirinca imlec sonda kutunun yuvarlak
+        // kosesinin/pedinin altinda kayboluyordu (Ali,
+        // 2026-12-27 video). Altta metin alaninin sonuna
+        // tetik payi kadar bosluk eklenir, yoksa kaydirma
+        // en sona dayaninca pay birakilamiyordu.
+        val tetik = with(yogunluk) { 48.dp.toPx() }
+        val hedefPay = minOf(with(yogunluk) { 96.dp.toPx() },
+            mesajKutusuGenislikPx / 3f)
         val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
         val gorunenSon = gorunenBas + mesajKutusuGenislikPx
         val hedef = when {
-            aktifImlecX < gorunenBas + kenar ->
-                (aktifImlecX - kenar).toInt()
-            aktifImlecX > gorunenSon - kenar ->
-                (aktifImlecX - mesajKutusuGenislikPx + kenar).toInt()
+            aktifImlecX < gorunenBas + tetik ->
+                (aktifImlecX - hedefPay).toInt()
+            aktifImlecX > gorunenSon - tetik ->
+                (aktifImlecX - mesajKutusuGenislikPx + hedefPay).toInt()
             else -> mesajKaydirmaDurumu.value
         }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
-        if (hedef != mesajKaydirmaDurumu.value) {
+        // Olu bant: kucuk farklarda (alt piksel/duzen
+        // dalgalanmasi) ayni hedefe tekrar kaydirma yapilmaz;
+        // imlec gorunen alanin tamamen disindaysa bant
+        // uygulanmaz, mutlaka kaydirilir.
+        val imlecGorunur = aktifImlecX >= gorunenBas &&
+            aktifImlecX <= gorunenSon
+        val oluBant = with(yogunluk) { 6.dp.toPx() }.toInt()
+        if (hedef != mesajKaydirmaDurumu.value &&
+            (!imlecGorunur ||
+                kotlin.math.abs(hedef - mesajKaydirmaDurumu.value) >= oluBant)) {
+            // Anlik kaydirma (animasyon yok): animasyon
+            // yazarken imlecin gerisinde kalip titreme
+            // hissi veriyordu.
             mesajKaydirmaDurumu.scrollTo(hedef)
         }
     }
@@ -4615,7 +4642,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             else -> sonX
                         }
                         oncekiSecim = secim
-                        if (kotlin.math.abs(aktifX - aktifImlecX) > 0.5f) {
+                        // Esik 1,5px: alt piksel dalgalanmasi
+                        // kaydirma etkisini bosuna tetikleyip
+                        // titreme yapmasin.
+                        if (kotlin.math.abs(aktifX - aktifImlecX) > 1.5f) {
                             aktifImlecX = aktifX
                         }
                     },
