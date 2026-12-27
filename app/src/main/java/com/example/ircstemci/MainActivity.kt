@@ -1879,6 +1879,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         }
     }
+    // Klavye acilip kapaninca alan yuksekligi ve kullanici paneli
+    // genisligi degisir; satirlar yeniden sarilir ve liste birkac
+    // satir kayar. Dibe yakinsak son mesaj altta sabitlenir,
+    // gecmis okunuyorsa konuma dokunulmaz.
+    LaunchedEffect(klavyeAcik, aktifPencere) {
+        if (aktifMesajlar.isEmpty()) return@LaunchedEffect
+        val gorunenSon = listState.layoutInfo.visibleItemsInfo
+            .lastOrNull()?.index ?: -1
+        if (gorunenSon >= aktifMesajlar.size - 4 ||
+            !listState.canScrollForward) {
+            listState.scrollToItem(aktifMesajlar.size - 1, Int.MAX_VALUE)
+            kotlinx.coroutines.delay(350)
+            if (aktifMesajlar.isNotEmpty())
+                listState.scrollToItem(aktifMesajlar.size - 1, Int.MAX_VALUE)
+        }
+    }
 
     val kanalModlari by client.kanalModlari.collectAsState()
     val banListesi by client.banListesi.collectAsState()
