@@ -792,13 +792,19 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // kaydirilmaz, yalnizca disari cikinca en az miktarda kayar.
     LaunchedEffect(aktifImlecX, mesajKutusuGenislikPx) {
         if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
-        val kenar = with(yogunluk) { 32.dp.toPx() }
+        // Kenar payi buyuk tutulur ve imlec kenara yaklasinca da
+        // kaydirilir; yalnizca disari cikinca kaydirinca imlec
+        // sonda kutunun yuvarlak kosesinin/pedinin altinda
+        // kayboluyordu (Ali, 2026-12-27 video). Altta metin
+        // alaninin sonuna ayni pay kadar bosluk eklenir, yoksa
+        // kaydirma en sona dayaninca pay birakilamiyordu.
+        val kenar = with(yogunluk) { 48.dp.toPx() }
         val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
         val gorunenSon = gorunenBas + mesajKutusuGenislikPx
         val hedef = when {
-            aktifImlecX < gorunenBas ->
+            aktifImlecX < gorunenBas + kenar ->
                 (aktifImlecX - kenar).toInt()
-            aktifImlecX > gorunenSon ->
+            aktifImlecX > gorunenSon - kenar ->
                 (aktifImlecX - mesajKutusuGenislikPx + kenar).toInt()
             else -> mesajKaydirmaDurumu.value
         }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
@@ -4470,9 +4476,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         val uzunluk = duzen.layoutInput.text.length
                         val secim = yazilanMesaj.selection
                         val basX = duzen.getCursorRect(
-                            secim.start.coerceIn(0, uzunluk)).left
+                            secim.start.coerceIn(0, uzunluk)).right
                         val sonX = duzen.getCursorRect(
-                            secim.end.coerceIn(0, uzunluk)).left
+                            secim.end.coerceIn(0, uzunluk)).right
                         // Secim araliginda suruklenen uc, onceki
                         // secimle karsilastirilarak bulunur.
                         val aktifX = when {
@@ -4487,6 +4493,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
                         .widthIn(min = maxWidth)
+                        // Sonda imlec/tutamac kenara yapismasin diye
+                        // kaydirilabilir alana ek bosluk (yukaridaki
+                        // kenar payiyla ayni olcu).
+                        .padding(end = 48.dp)
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
