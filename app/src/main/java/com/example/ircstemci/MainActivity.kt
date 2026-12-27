@@ -785,7 +785,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     LaunchedEffect(balonSonZaman) {
         if (balonSonZaman == 0L) return@LaunchedEffect
         balonAcik = true
-        delay(1200)
+        delay(600)
         balonAcik = false
     }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
@@ -896,22 +896,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             var yon = 0
             if (imlecParmakBasili &&
                 kotlin.math.abs(imlecParmakX - imlecParmakBaslangicX) >= suruklemeEsigi) {
+                val suruklemeYonu =
+                    if (imlecParmakX > imlecParmakBaslangicX) 1 else -1
                 yon = when {
-                    imlecParmakX < kenar -> -1
-                    imlecParmakX > mesajKutusuGenislikPx - kenar -> 1
+                    suruklemeYonu < 0 && imlecParmakX < kenar -> -1
+                    suruklemeYonu > 0 &&
+                        imlecParmakX > mesajKutusuGenislikPx - kenar -> 1
                     else -> 0
                 }
             }
-            if (yon == 0 && sonSecimYonu != 0 &&
-                System.currentTimeMillis() - balonSonZaman < 1200) {
-                val imlecEkranX = aktifImlecX - mesajKaydirmaDurumu.value
-                yon = when {
-                    sonSecimYonu < 0 && imlecEkranX < kenar -> -1
-                    sonSecimYonu > 0 &&
-                        imlecEkranX > mesajKutusuGenislikPx - kenar -> 1
-                    else -> 0
-                }
-            }
+            // Tutamac (popup) yolu kaldirildi (Ali, 2026-12-28:
+            // imlec kendi kendine saga gidiyor): biraktiktan
+            // sonra da 1,2 sn ilerletiyordu. Artik yalnizca
+            // parmak kutunun ustunde basili ve kenarda iken
+            // ilerler, birakinca aninda durur. Tutamac
+            // suruklemesinde yazi, imlec konumu etkisiyla
+            // imlecin arkasindan kayar.
             if (yon == 0) continue
             val secim = yazilanMesaj.selection
             val uzunluk = yazilanMesaj.text.length
@@ -4697,7 +4697,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         0f, (mesajKutusuGenislikPx - balonPx).coerceAtLeast(0f))
                     Box(modifier = Modifier.align(Alignment.TopStart)
                         .offset(x = with(yogunluk) { balonXPx.toDp() },
-                            y = (-54).dp)
+                            y = (-118).dp)
                         .width(balonGenislik)
                         .zIndex(1f)
                         .shadow(4.dp,
