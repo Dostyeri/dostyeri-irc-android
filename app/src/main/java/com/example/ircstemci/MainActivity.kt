@@ -757,8 +757,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // imlec her zaman gorunen alanda tutulur (asagidaki etki).
     val mesajKaydirmaDurumu = rememberScrollState()
     var mesajKutusuGenislikPx by remember { mutableIntStateOf(0) }
-    var imlecBasX by remember { mutableFloatStateOf(0f) }
-    var imlecSonX by remember { mutableFloatStateOf(0f) }
+    var aktifImlecX by remember { mutableFloatStateOf(0f) }
     var oncekiSecim by remember { mutableStateOf(TextRange(0)) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
@@ -785,23 +784,22 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // suruklendigi onceki secimle karsilastirilarak bulunur.
     // Kullanici metni parmagiyla elle kaydirirsa secim degismedigi
     // icin bu etki calismaz ve kaydirma oldugu yerde kalir.
-    LaunchedEffect(yazilanMesaj.selection, imlecBasX, imlecSonX,
-        mesajKutusuGenislikPx) {
+    // Kaydirma yalnizca duzen (layout) yeni imlec konumunu
+    // bildirdikten sonra yapilir. Onceki hali secim degisiminde
+    // eski konumla kaydirip ardindan yeni konumla geri
+    // kaydiriyordu; imlec basa/sona zipliyor gorunuyordu
+    // (Ali, 2026-12-27). Imlec gorunen alanin icindeyken hic
+    // kaydirilmaz, yalnizca disari cikinca en az miktarda kayar.
+    LaunchedEffect(aktifImlecX, mesajKutusuGenislikPx) {
         if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
-        val secim = yazilanMesaj.selection
-        val aktifX = when {
-            secim.collapsed -> imlecBasX
-            secim.start != oncekiSecim.start -> imlecBasX
-            else -> imlecSonX
-        }
-        oncekiSecim = secim
         val kenar = with(yogunluk) { 32.dp.toPx() }
         val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
         val gorunenSon = gorunenBas + mesajKutusuGenislikPx
         val hedef = when {
-            aktifX < gorunenBas + kenar -> (aktifX - kenar).toInt()
-            aktifX > gorunenSon - kenar ->
-                (aktifX - mesajKutusuGenislikPx + kenar).toInt()
+            aktifImlecX < gorunenBas ->
+                (aktifImlecX - kenar).toInt()
+            aktifImlecX > gorunenSon ->
+                (aktifImlecX - mesajKutusuGenislikPx + kenar).toInt()
             else -> mesajKaydirmaDurumu.value
         }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
         if (hedef != mesajKaydirmaDurumu.value) {
@@ -4470,17 +4468,21 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         if (geceModu) Color.White else Color.Black),
                     onTextLayout = { duzen ->
                         val uzunluk = duzen.layoutInput.text.length
+                        val secim = yazilanMesaj.selection
                         val basX = duzen.getCursorRect(
-                            yazilanMesaj.selection.start
-                                .coerceIn(0, uzunluk)).left
+                            secim.start.coerceIn(0, uzunluk)).left
                         val sonX = duzen.getCursorRect(
-                            yazilanMesaj.selection.end
-                                .coerceIn(0, uzunluk)).left
-                        if (kotlin.math.abs(basX - imlecBasX) > 0.5f) {
-                            imlecBasX = basX
+                            secim.end.coerceIn(0, uzunluk)).left
+                        // Secim araliginda suruklenen uc, onceki
+                        // secimle karsilastirilarak bulunur.
+                        val aktifX = when {
+                            secim.collapsed -> basX
+                            secim.start != oncekiSecim.start -> basX
+                            else -> sonX
                         }
-                        if (kotlin.math.abs(sonX - imlecSonX) > 0.5f) {
-                            imlecSonX = sonX
+                        oncekiSecim = secim
+                        if (kotlin.math.abs(aktifX - aktifImlecX) > 0.5f) {
+                            aktifImlecX = aktifX
                         }
                     },
                     modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
