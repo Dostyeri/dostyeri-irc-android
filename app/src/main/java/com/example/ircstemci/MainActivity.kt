@@ -33,6 +33,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
@@ -87,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.Image
@@ -759,6 +761,16 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var mesajKutusuGenislikPx by remember { mutableIntStateOf(0) }
     var aktifImlecX by remember { mutableFloatStateOf(0f) }
     var oncekiSecim by remember { mutableStateOf(TextRange(0)) }
+    // Imlec tutamaci suruklenirken parmagin kutu icindeki yeri.
+    // Parmak kenarda bekleyince secim degismedigi icin yukaridaki
+    // etki calismaz ve basa/sona ulasilamaz; bu yuzden kenarda
+    // bekleyen suruklemede imlec adim adim ilerletilir, yazi da
+    // imlecle birlikte kayar (Ali, 2026-12-27). Surukleme
+    // sirasinda buyutec balonu imlecin yerini gosterir.
+    var imlecParmakBasili by remember { mutableStateOf(false) }
+    var imlecParmakX by remember { mutableFloatStateOf(0f) }
+    var imlecParmakBaslangicX by remember { mutableFloatStateOf(0f) }
+    var imlecParmakBaslangicZamani by remember { mutableStateOf(0L) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -810,6 +822,44 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
         if (hedef != mesajKaydirmaDurumu.value) {
             mesajKaydirmaDurumu.scrollTo(hedef)
+        }
+    }
+    // Kenarda bekleyen surukleme: parmak kutunun kenarina yakin
+    // tutuldukca imlec o yone adim adim gider, yazi da yukaridaki
+    // etkiyle imlecin arkasindan kayar; boylece tutamac birakilmadan
+    // metnin basina/sonuna ulasilir ve imlecin durdugu yer hep
+    // gorunur. Yanlislikla calismamasi icin parmagin once
+    // suruklenmis (yer degistirmis) ve kisa bir sure basili
+    // kalmis olmasi gerekir; kenara tek dokunus imleci tasimaz.
+    LaunchedEffect(imlecParmakBasili) {
+        if (!imlecParmakBasili) return@LaunchedEffect
+        val kenar = with(yogunluk) { 56.dp.toPx() }
+        val suruklemeEsigi = with(yogunluk) { 12.dp.toPx() }
+        while (imlecParmakBasili) {
+            delay(60)
+            if (mesajKutusuGenislikPx <= 0) continue
+            if (System.currentTimeMillis() - imlecParmakBaslangicZamani < 350) continue
+            if (kotlin.math.abs(imlecParmakX - imlecParmakBaslangicX) < suruklemeEsigi) continue
+            val yon = when {
+                imlecParmakX < kenar -> -1
+                imlecParmakX > mesajKutusuGenislikPx - kenar -> 1
+                else -> 0
+            }
+            if (yon == 0) continue
+            val secim = yazilanMesaj.selection
+            val uzunluk = yazilanMesaj.text.length
+            val yeniSecim = if (secim.collapsed) {
+                val yeni = (secim.start + yon).coerceIn(0, uzunluk)
+                TextRange(yeni)
+            } else if (yon > 0) {
+                TextRange(secim.start,
+                    (secim.end + 1).coerceIn(secim.start, uzunluk))
+            } else {
+                TextRange((secim.start - 1).coerceIn(0, secim.end), secim.end)
+            }
+            if (yeniSecim != secim) {
+                yazilanMesaj = yazilanMesaj.copy(selection = yeniSecim)
+            }
         }
     }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
@@ -4462,7 +4512,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 // alan metin kadar genisler ve yatay kaydirma ile
                 // imlecin oldugu kisim gosterilir.
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()
-                    .onSizeChanged { mesajKutusuGenislikPx = it.width }) {
+                    .onSizeChanged { mesajKutusuGenislikPx = it.width }
+                    // Parmak yeri yalnizca izlenir, olay tuketilmez;
+                    // secim/tutamac davranisi BasicTextField'da kalir.
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val olay = awaitPointerEvent(PointerEventPass.Initial)
+                                val degisim = olay.changes.firstOrNull()
+                                if (degisim == null) {
+                                    imlecParmakBasili = false
+                                } else if (degisim.pressed) {
+                                    if (!imlecParmakBasili) {
+                                        imlecParmakBaslangicX = degisim.position.x
+                                        imlecParmakBaslangicZamani =
+                                            System.currentTimeMillis()
+                                    }
+                                    imlecParmakBasili = true
+                                    imlecParmakX = degisim.position.x
+                                } else {
+                                    imlecParmakBasili = false
+                                }
+                            }
+                        }
+                    }) {
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
                     onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
@@ -4509,6 +4582,35 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 else -> false
                             }
                         })
+                }
+                // Buyutec balonu: surukleme sirasinda imlecin
+                // cevresindeki yazi buyuk gosterilir, imlec yeri
+                // isaretlidir (Ali, 2026-12-27). Modifier.magnifier
+                // tek satirlik kaydirilabilir alanda parmak
+                // konumunu ayrica takip ister ve eski Android'de
+                // calismaz; balon her surumde ayni gorunur.
+                if (imlecParmakBasili && yazilanMesaj.text.isNotEmpty()) {
+                    val imlec = yazilanMesaj.selection.end
+                        .coerceIn(0, yazilanMesaj.text.length)
+                    val bas = (imlec - 10).coerceAtLeast(0)
+                    val son = (imlec + 10)
+                        .coerceAtMost(yazilanMesaj.text.length)
+                    Box(modifier = Modifier.align(Alignment.TopCenter)
+                        .offset(y = (-54).dp)
+                        .background(if (geceModu) Color(0xFF333333)
+                            else Color.White,
+                            androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .border(1.dp, Color.Gray,
+                            androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(buildAnnotatedString {
+                            append(yazilanMesaj.text.substring(bas, imlec))
+                            withStyle(SpanStyle(color = Color(0xFFE91E63),
+                                fontWeight = FontWeight.Bold)) { append("|") }
+                            append(yazilanMesaj.text.substring(imlec, son))
+                        }, fontSize = 20.sp, maxLines = 1,
+                            color = if (geceModu) Color.White else Color.Black)
+                    }
                 }
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
