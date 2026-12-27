@@ -755,11 +755,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // kutunun gorunen kenarina gelince basa/sona ulasilamiyordu
     // (Ali, 2026-12-25). Bu yuzden kaydirma disaridan yapilir ve
     // imlec her zaman gorunen alanda tutulur (asagidaki etki).
-    val mesajKaydirmaDurumu = rememberScrollState()
-    var mesajKutusuGenislikPx by remember { mutableIntStateOf(0) }
-    var imlecBasX by remember { mutableFloatStateOf(0f) }
-    var imlecSonX by remember { mutableFloatStateOf(0f) }
-    var oncekiSecim by remember { mutableStateOf(TextRange(0)) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -777,37 +772,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val yogunluk = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val klavyeAcik by remember { derivedStateOf { imeInsets.getBottom(yogunluk) > 0 } }
-    // Imlec (yazarken, bosluk tusuyla kaydirirken, tutamactan
-    // suruklerken, nick tamamlama/emoji/gecmisle programatik
-    // tasinirken) gorunen alanin kenarina yaklasinca kutu imleci
-    // takip ederek kayar; boylece uzun mesajda da imlec metnin
-    // basina ve sonuna ulasabilir. Secim araliginda hangi ucun
-    // suruklendigi onceki secimle karsilastirilarak bulunur.
-    // Kullanici metni parmagiyla elle kaydirirsa secim degismedigi
-    // icin bu etki calismaz ve kaydirma oldugu yerde kalir.
-    LaunchedEffect(yazilanMesaj.selection, imlecBasX, imlecSonX,
-        mesajKutusuGenislikPx) {
-        if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
-        val secim = yazilanMesaj.selection
-        val aktifX = when {
-            secim.collapsed -> imlecBasX
-            secim.start != oncekiSecim.start -> imlecBasX
-            else -> imlecSonX
-        }
-        oncekiSecim = secim
-        val kenar = with(yogunluk) { 32.dp.toPx() }
-        val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
-        val gorunenSon = gorunenBas + mesajKutusuGenislikPx
-        val hedef = when {
-            aktifX < gorunenBas + kenar -> (aktifX - kenar).toInt()
-            aktifX > gorunenSon - kenar ->
-                (aktifX - mesajKutusuGenislikPx + kenar).toInt()
-            else -> mesajKaydirmaDurumu.value
-        }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
-        if (hedef != mesajKaydirmaDurumu.value) {
-            mesajKaydirmaDurumu.scrollTo(hedef)
-        }
-    }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
     // Kullanici listesi cekmecesi: surukleme/animasyon sirasinda
     // panelin gorunen toplam genisligi (tutamac + liste, dp).
@@ -2083,7 +2047,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(20.dp))
             OutlinedTextField(value = girilenKilit,
                 onValueChange = { girilenKilit = it; kilitHata = false },
-                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = true,
+                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = false,
+                    maxLines = 5,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password),
@@ -2443,7 +2408,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = kanalArama,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { kanalArama = it },
-                        placeholder = { Text("Kanal ara") }, singleLine = true,
+                        placeholder = { Text("Kanal ara") }, singleLine = false,
+                    maxLines = 5,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (kanalListesiHata) {
@@ -2504,7 +2470,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = aramaMetni,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { aramaMetni = it },
-                        placeholder = { Text("Kelime ara") }, singleLine = true,
+                        placeholder = { Text("Kelime ara") }, singleLine = false,
+                    maxLines = 5,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (aramaMetni.isNotBlank()) {
@@ -2629,7 +2596,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = logArama,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { logArama = it },
-                        placeholder = { Text("Logda ara") }, singleLine = true,
+                        placeholder = { Text("Logda ara") }, singleLine = false,
+                    maxLines = 5,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (logArama.isNotBlank()) {
@@ -2775,7 +2743,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                                 PasswordVisualTransformation(),
                                             keyboardOptions = KeyboardOptions(
                                                 keyboardType = KeyboardType.Password),
-                                            singleLine = true,
+                                            singleLine = false,
+                    maxLines = 5,
                                             modifier = Modifier.fillMaxWidth())
                                     }
                                     if (mod == 'l') {
@@ -2787,7 +2756,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                                 modBilgisi.parametreler['l']
                                                     ?.let { "Mevcut limit: $it" }
                                                     ?: "Kullanıcı limiti (örn. 50)") },
-                                            singleLine = true,
+                                            singleLine = false,
+                    maxLines = 5,
                                             modifier = Modifier.fillMaxWidth())
                                     }
                                 }
@@ -3018,7 +2988,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 OutlinedTextField(value = girilenNickSifre,
                         colors = diyalogAlanRenkleri(geceModu),
                     onValueChange = { girilenNickSifre = it },
-                    label = { Text("Nick şifresi") }, singleLine = true,
+                    label = { Text("Nick şifresi") }, singleLine = false,
+                    maxLines = 5,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation())
@@ -3391,7 +3362,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             text = {
                 OutlinedTextField(value = girilenSunucu, onValueChange = { girilenSunucu = it },
                         colors = diyalogAlanRenkleri(geceModu),
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                    singleLine = false,
+                    maxLines = 5, modifier = Modifier.fillMaxWidth())
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -3442,7 +3414,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
             Spacer(modifier = Modifier.height(40.dp))
             OutlinedTextField(value = nick, onValueChange = { nick = it },
-                label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
+                label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = false,
+                    maxLines = 5,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = if (geceModu) Color.White else Color.Black,
                     unfocusedTextColor = if (geceModu) Color.White else Color.Black,
@@ -4351,7 +4324,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 colors = diyalogAlanRenkleri(geceModu),
                                 onValueChange = { yeniHazirMesaj = it },
                                 placeholder = { Text("Yeni hazır mesaj") },
-                                singleLine = true,
+                                singleLine = false,
+                    maxLines = 5,
                                 modifier = Modifier.weight(1f))
                             TextButton(onClick = {
                                 val yeni = yeniHazirMesaj.trim()
@@ -4444,7 +4418,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 10.dp, vertical = 10.dp))
-            Box(modifier = Modifier.weight(1f).height(42.dp)
+            Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp, max = 150.dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp),
@@ -4457,34 +4431,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 // de dokunma alani tam genisliktir); metin uzadikca
                 // alan metin kadar genisler ve yatay kaydirma ile
                 // imlecin oldugu kisim gosterilir.
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()
-                    .onSizeChanged { mesajKutusuGenislikPx = it.width }) {
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
-                    onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
-                    singleLine = true,
+                    onValueChange = { yazilanMesaj = it.copy(text = it.text.replace('\n', ' ')); tabSira = 0; tabOnEk = "" },
+                    singleLine = false,
+                    maxLines = 5,
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color.White else Color.Black),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(
                         if (geceModu) Color.White else Color.Black),
-                    onTextLayout = { duzen ->
-                        val uzunluk = duzen.layoutInput.text.length
-                        val basX = duzen.getCursorRect(
-                            yazilanMesaj.selection.start
-                                .coerceIn(0, uzunluk)).left
-                        val sonX = duzen.getCursorRect(
-                            yazilanMesaj.selection.end
-                                .coerceIn(0, uzunluk)).left
-                        if (kotlin.math.abs(basX - imlecBasX) > 0.5f) {
-                            imlecBasX = basX
-                        }
-                        if (kotlin.math.abs(sonX - imlecSonX) > 0.5f) {
-                            imlecSonX = sonX
-                        }
-                    },
-                    modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
-                        .widthIn(min = maxWidth)
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(vertical = 10.dp)
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
@@ -4497,7 +4455,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 else -> false
                             }
                         })
-                }
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
