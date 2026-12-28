@@ -756,6 +756,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // donmesin, yanindaki pencereye gitsin).
     var oncekiPencereler by remember { mutableStateOf(pencereler) }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
+    // Mesaj alaninin kendisi: imlec konumu gerektiginde
+    // buradan okunur; her imlec hareketinde durum yazmak
+    // ekrani kilitliyordu (yanit vermiyor).
+    var mesajAlani by remember { mutableStateOf<EditText?>(null) }
     // Mesaj kutusu cok satirli: yazdikca 5 satira kadar buyur,
     // sonra icinden kayar. Uzun metinde (8-10 satir) imlec
     // tutamaci yukari/asagi suruklenirken gizli satirlara tek
@@ -4353,9 +4357,11 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             Row {
                                 sira.forEach { e ->
                                     Text(e, fontSize = 26.sp, modifier = Modifier.clickable {
-                                        val bas = yazilanMesaj.selection.start
+                                        val bas = (mesajAlani?.selectionStart
+                                            ?: yazilanMesaj.selection.start)
                                             .coerceIn(0, yazilanMesaj.text.length)
-                                        val son = yazilanMesaj.selection.end
+                                        val son = (mesajAlani?.selectionEnd
+                                            ?: yazilanMesaj.selection.end)
                                             .coerceIn(bas, yazilanMesaj.text.length)
                                         val yeni = yazilanMesaj.text.substring(0, bas) + e +
                                             yazilanMesaj.text.substring(son)
@@ -4521,21 +4527,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         var basY = 0f
                         var sonY = 0f
                         var elleKaydiriyor = false
-                        object : EditText(ctx) {
-                            override fun onSelectionChanged(
-                                selStart: Int, selEnd: Int) {
-                                super.onSelectionChanged(selStart, selEnd)
-                                val metin = text?.toString() ?: ""
-                                if (metin == yazilanMesaj.text &&
-                                    (yazilanMesaj.selection.start != selStart ||
-                                     yazilanMesaj.selection.end != selEnd)) {
-                                    yazilanMesaj = yazilanMesaj.copy(
-                                        selection = TextRange(
-                                            selStart.coerceIn(0, metin.length),
-                                            selEnd.coerceIn(0, metin.length)))
-                                }
-                            }
-                        }.apply {
+                        EditText(ctx).also { mesajAlani = it }.apply {
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
                             hint = "Bir mesaj girin"
                             maxLines = 4
@@ -4626,13 +4618,23 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         }
                     },
                     update = { alan ->
-                        alan.textSize = (yaziBoyutu + 2).toFloat()
-                        alan.setTextColor(if (geceModu)
+                        // Degismediyse dokunma: her yenilemede
+                        // ayarlamak yerlesimi tekrar hesaplatip
+                        // kasmaya yol aciyordu.
+                        val istenenBoyut = (yaziBoyutu + 2) *
+                            alan.resources.displayMetrics.scaledDensity
+                        if (kotlin.math.abs(alan.textSize - istenenBoyut) > 0.5f) {
+                            alan.textSize = (yaziBoyutu + 2).toFloat()
+                        }
+                        val istenenRenk = if (geceModu)
                             android.graphics.Color.WHITE
-                            else android.graphics.Color.BLACK)
-                        alan.setHintTextColor(if (geceModu)
-                            android.graphics.Color.rgb(176, 176, 176)
-                            else android.graphics.Color.GRAY)
+                            else android.graphics.Color.BLACK
+                        if (alan.currentTextColor != istenenRenk) {
+                            alan.setTextColor(istenenRenk)
+                            alan.setHintTextColor(if (geceModu)
+                                android.graphics.Color.rgb(176, 176, 176)
+                                else android.graphics.Color.GRAY)
+                        }
                         if (alan.text.toString() != yazilanMesaj.text) {
                             alan.setText(yazilanMesaj.text)
                             alan.setSelection(
