@@ -930,6 +930,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var yeniKanalText by remember { mutableStateOf("") }
     var paletAcik by remember { mutableStateOf(false) }
     var emojiAcik by remember { mutableStateOf(false) }
+    var engellenenlerAcik by remember { mutableStateOf(false) }
+    var engelNickText by remember { mutableStateOf("") }
+    var engelSurum by remember { mutableStateOf(0) }
     var hazirAcik by remember { mutableStateOf(false) }
     var seciliOnRenk by remember { mutableStateOf<Int?>(null) }
     var seciliArkaRenk by remember { mutableStateOf<Int?>(null) }
@@ -3550,6 +3553,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         aramaMetni = ""
                         aramaAcik = true
                     })
+                    DropdownMenuItem(text = { Text(if (client.ozelKilitAcik) "Özel Kilitleme: Açık (kapat)" else "Özel Kilitleme: Kapalı (aç)", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        client.ozelKilitDegistir()
+                        menuAcik = false
+                    })
+                    DropdownMenuItem(text = { Text("Engellenenler", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        menuAcik = false
+                        engelNickText = ""
+                        engellenenlerAcik = true
+                    })
                     if (aktifPencere.startsWith("#") || aktifPencere.startsWith("&")) {
                         DropdownMenuItem(text = { Text("Kanal ayarları", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                             menuAcik = false
@@ -4277,13 +4289,15 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             "💪","🙌","👀","❤️","💖","💔",
                             "🔥","🎉","🌹","🌈","❄️","☕",
                             "🇹🇷","⭐","💯","🎵","⚽","🍀",
-                            "🌙","☀️","🎂","🍕","🍺","🎧")
+                            "🌙","☀️","🎂","🍕","🍺","🎧",
+                            "🥲","🫠","🥱","🤒","🤧","😈",
+                            "👻","💀","🎃","🦋","🌸","🍓",
+                            "🍫","🥤","🏆","💎","🕊️","🌻")
                         items(emojiler.chunked(6)) { sira ->
                             Row {
                                 sira.forEach { e ->
                                     Text(e, fontSize = 26.sp, modifier = Modifier.clickable {
                                         alanEkle(e)
-                                        emojiAcik = false
                                     }.padding(6.dp))
                                 }
                             }
@@ -4291,6 +4305,42 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     }
                 },
                 confirmButton = { TextButton(onClick = { emojiAcik = false }) { Text("KAPAT") } })
+        }
+        if (engellenenlerAcik) {
+            AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,onDismissRequest = { engellenenlerAcik = false },
+                title = { Text("Engellenenler") },
+                text = {
+                    Column {
+                        val liste = remember(engelSurum) { client.engellenenler() }
+                        if (liste.isEmpty()) Text("Engellenen nick yok")
+                        liste.forEach { n ->
+                            Row(modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(n)
+                                TextButton(onClick = {
+                                    client.engelKaldir(n); engelSurum++
+                                }) { Text("Kaldır") }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(value = engelNickText,
+                            onValueChange = { engelNickText = it },
+                            label = { Text("Engellenecek nick") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = {
+                            if (engelNickText.isNotBlank()) {
+                                client.engelEkle(engelNickText)
+                                engelNickText = ""; engelSurum++
+                            }
+                        }) { Text("Engelle") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { engellenenlerAcik = false }) { Text("KAPAT") } })
         }
         if (hazirAcik) {
             AlertDialog(
