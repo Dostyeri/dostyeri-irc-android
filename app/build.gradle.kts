@@ -40,7 +40,7 @@ android {
             applicationId = "org.dostyeri.rc"
             targetSdk = 36
             // Play'de ilk yukleme: surum kodu 1'den baslar.
-            versionCode = 3
+            versionCode = 4
             buildConfigField("boolean", "PLAY_SURUMU", "true")
         }
     }
