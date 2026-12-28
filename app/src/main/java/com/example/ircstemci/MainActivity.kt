@@ -7,12 +7,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.widget.Toast
-import android.widget.EditText
-import android.text.Editable
-import android.text.TextWatcher
-import android.text.InputType
-import android.view.Gravity
-import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -43,7 +37,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,7 +47,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -756,95 +748,18 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // donmesin, yanindaki pencereye gitsin).
     var oncekiPencereler by remember { mutableStateOf(pencereler) }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
-    // Mesaj alaninin kendisi: imlec konumu gerektiginde
-    // buradan okunur; her imlec hareketinde durum yazmak
-    // ekrani kilitliyordu (yanit vermiyor).
-    var mesajAlani by remember { mutableStateOf<EditText?>(null) }
-    // Mesaj kutusu cok satirli: yazdikca 5 satira kadar buyur,
-    // sonra icinden kayar. Uzun metinde (8-10 satir) imlec
-    // tutamaci yukari/asagi suruklenirken gizli satirlara tek
-    // seferde ulasilamiyordu; imleci birakip yaziyi kaydirip
-    // tekrar tutmak gerekiyordu (Ali, 2026-12-28). Bu yuzden
-    // kaydirma durumu disaridan verilir ve imlecin satiri
-    // kenara yaklasinca yazi da imlecle birlikte satir satir
-    // kaydirilir. Imlecin kendisi programatik ilerletilmez
-    // (onceki denemede imlec kendi kendine kaciyordu); sadece
-    // gorunen alan kayar, imlec parmagin altinda kalir.
+    // Mesaj kutusu tek satir kalir ama uzun metinde yatay kayar.
+    // Tek basina singleLine BasicTextField, klavyede bosluk tusuna
+    // basili tutup imleci kaydirirken de ekrandan imlec tutamacini
+    // suruklerken de metni imlecin arkasindan kaydirmiyordu; imlec
+    // kutunun gorunen kenarina gelince basa/sona ulasilamiyordu
+    // (Ali, 2026-12-25). Bu yuzden kaydirma disaridan yapilir ve
+    // imlec her zaman gorunen alanda tutulur (asagidaki etki).
     val mesajKaydirmaDurumu = rememberScrollState()
-    var mesajKutusuYukseklikPx by remember { mutableIntStateOf(0) }
-    var imlecUstPx by remember { mutableFloatStateOf(0f) }
-    var imlecAltPx by remember { mutableFloatStateOf(0f) }
-    // Suruklenen secim ucu ve son hareket yonu/zamani:
-    // tutamac ayri pencerede suruklendigi icin parmak konumu
-    // kutudan gorulmez, yon secim degisiminden anlasilir.
-    var aktifImlecOffset by remember { mutableIntStateOf(0) }
-    var sonImlecYonu by remember { mutableIntStateOf(0) }
-    var sonImlecHareketi by remember { mutableStateOf(0L) }
-    // onTextLayout secim degisince tekrar cagrilmaz; duzen
-    // saklanir, imlec konumu her secim degisiminde buradan
-    // yeniden hesaplanir (yoksa konum sonda takili kaliyor,
-    // imlec yukari cikiyor ama yazi inmiyordu).
-    var mesajDuzeni by remember {
-        mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    val mesajYogunluk = LocalDensity.current
-    LaunchedEffect(yazilanMesaj.selection, aktifImlecOffset,
-        mesajDuzeni, mesajKutusuYukseklikPx,
-        mesajKaydirmaDurumu.maxValue, sonImlecHareketi) {
-        if (mesajKutusuYukseklikPx <= 0) return@LaunchedEffect
-        val duzen = mesajDuzeni ?: return@LaunchedEffect
-        val secim = yazilanMesaj.selection
-        val offset = if (secim.collapsed) secim.start
-            else aktifImlecOffset.coerceIn(secim.start, secim.end)
-            .coerceIn(0, yazilanMesaj.text.length)
-        val dikdortgen = duzen.getCursorRect(offset)
-        val ustBoslukPx = with(mesajYogunluk) { 10.dp.toPx() }
-        imlecUstPx = dikdortgen.top + ustBoslukPx
-        imlecAltPx = dikdortgen.bottom + ustBoslukPx
-        val satirYuksekligi = (imlecAltPx - imlecUstPx)
-            .coerceAtLeast(1f)
-        // Imlec satiri gorunen alanin disina cikiyorsa once
-        // gorunur yap; hareket yonunde bir satir pay birak ki
-        // gizli satir parmagin altina gelsin.
-        suspend fun gorunurYap() {
-            val gorunenUst = mesajKaydirmaDurumu.value.toFloat()
-            val gorunenAlt = gorunenUst + mesajKutusuYukseklikPx
-            val ustPay = if (sonImlecYonu < 0) satirYuksekligi else 0f
-            val altPay = if (sonImlecYonu > 0) satirYuksekligi else 0f
-            val hedef = when {
-                imlecUstPx - ustPay < gorunenUst ->
-                    (imlecUstPx - ustPay).toInt()
-                imlecAltPx + altPay > gorunenAlt ->
-                    (imlecAltPx + altPay - mesajKutusuYukseklikPx).toInt()
-                else -> return
-            }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
-            if (kotlin.math.abs(hedef - mesajKaydirmaDurumu.value) > 1) {
-                mesajKaydirmaDurumu.scrollTo(hedef)
-            }
-        }
-        gorunurYap()
-        // Parmak kenarda tutulmaya devam ediyorsa (secim
-        // degisimi tazeleniyorsa) yazi satir satir kaymaya
-        // devam etsin; el kalkinca kisa surede durur, imlec
-        // yerinde kalir. Kaydirilacak yer kalmadiysa durur.
-        while (sonImlecYonu != 0 &&
-            System.currentTimeMillis() - sonImlecHareketi < 450 &&
-            ((sonImlecYonu < 0 && mesajKaydirmaDurumu.value > 0 &&
-                imlecUstPx - mesajKaydirmaDurumu.value <
-                    satirYuksekligi * 1.5f) ||
-             (sonImlecYonu > 0 &&
-                mesajKaydirmaDurumu.value <
-                    mesajKaydirmaDurumu.maxValue &&
-                imlecAltPx - (mesajKaydirmaDurumu.value +
-                    mesajKutusuYukseklikPx) > -satirYuksekligi * 1.5f))) {
-            kotlinx.coroutines.delay(150)
-            if (System.currentTimeMillis() - sonImlecHareketi >= 450) break
-            val hedef = (mesajKaydirmaDurumu.value +
-                (sonImlecYonu * satirYuksekligi).toInt())
-                .coerceIn(0, mesajKaydirmaDurumu.maxValue)
-            if (hedef == mesajKaydirmaDurumu.value) break
-            mesajKaydirmaDurumu.scrollTo(hedef)
-        }
-    }
+    var mesajKutusuGenislikPx by remember { mutableIntStateOf(0) }
+    var imlecBasX by remember { mutableFloatStateOf(0f) }
+    var imlecSonX by remember { mutableFloatStateOf(0f) }
+    var oncekiSecim by remember { mutableStateOf(TextRange(0)) }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -862,6 +777,37 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     val yogunluk = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val klavyeAcik by remember { derivedStateOf { imeInsets.getBottom(yogunluk) > 0 } }
+    // Imlec (yazarken, bosluk tusuyla kaydirirken, tutamactan
+    // suruklerken, nick tamamlama/emoji/gecmisle programatik
+    // tasinirken) gorunen alanin kenarina yaklasinca kutu imleci
+    // takip ederek kayar; boylece uzun mesajda da imlec metnin
+    // basina ve sonuna ulasabilir. Secim araliginda hangi ucun
+    // suruklendigi onceki secimle karsilastirilarak bulunur.
+    // Kullanici metni parmagiyla elle kaydirirsa secim degismedigi
+    // icin bu etki calismaz ve kaydirma oldugu yerde kalir.
+    LaunchedEffect(yazilanMesaj.selection, imlecBasX, imlecSonX,
+        mesajKutusuGenislikPx) {
+        if (mesajKutusuGenislikPx <= 0) return@LaunchedEffect
+        val secim = yazilanMesaj.selection
+        val aktifX = when {
+            secim.collapsed -> imlecBasX
+            secim.start != oncekiSecim.start -> imlecBasX
+            else -> imlecSonX
+        }
+        oncekiSecim = secim
+        val kenar = with(yogunluk) { 32.dp.toPx() }
+        val gorunenBas = mesajKaydirmaDurumu.value.toFloat()
+        val gorunenSon = gorunenBas + mesajKutusuGenislikPx
+        val hedef = when {
+            aktifX < gorunenBas + kenar -> (aktifX - kenar).toInt()
+            aktifX > gorunenSon - kenar ->
+                (aktifX - mesajKutusuGenislikPx + kenar).toInt()
+            else -> mesajKaydirmaDurumu.value
+        }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
+        if (hedef != mesajKaydirmaDurumu.value) {
+            mesajKaydirmaDurumu.scrollTo(hedef)
+        }
+    }
     val kullaniciPaneliGorunur = kullanicilarAcik && !klavyeAcik
     // Kullanici listesi cekmecesi: surukleme/animasyon sirasinda
     // panelin gorunen toplam genisligi (tutamac + liste, dp).
@@ -2137,8 +2083,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(20.dp))
             OutlinedTextField(value = girilenKilit,
                 onValueChange = { girilenKilit = it; kilitHata = false },
-                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = false,
-                    maxLines = 5,
+                label = { Text("Şifre", color = Color(0xFFB0B0B0)) }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password),
@@ -2498,8 +2443,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = kanalArama,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { kanalArama = it },
-                        placeholder = { Text("Kanal ara") }, singleLine = false,
-                    maxLines = 5,
+                        placeholder = { Text("Kanal ara") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (kanalListesiHata) {
@@ -2560,8 +2504,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = aramaMetni,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { aramaMetni = it },
-                        placeholder = { Text("Kelime ara") }, singleLine = false,
-                    maxLines = 5,
+                        placeholder = { Text("Kelime ara") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (aramaMetni.isNotBlank()) {
@@ -2686,8 +2629,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     OutlinedTextField(value = logArama,
                         colors = diyalogAlanRenkleri(geceModu),
                         onValueChange = { logArama = it },
-                        placeholder = { Text("Logda ara") }, singleLine = false,
-                    maxLines = 5,
+                        placeholder = { Text("Logda ara") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
                     if (logArama.isNotBlank()) {
@@ -2833,8 +2775,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                                 PasswordVisualTransformation(),
                                             keyboardOptions = KeyboardOptions(
                                                 keyboardType = KeyboardType.Password),
-                                            singleLine = false,
-                    maxLines = 5,
+                                            singleLine = true,
                                             modifier = Modifier.fillMaxWidth())
                                     }
                                     if (mod == 'l') {
@@ -2846,8 +2787,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                                 modBilgisi.parametreler['l']
                                                     ?.let { "Mevcut limit: $it" }
                                                     ?: "Kullanıcı limiti (örn. 50)") },
-                                            singleLine = false,
-                    maxLines = 5,
+                                            singleLine = true,
                                             modifier = Modifier.fillMaxWidth())
                                     }
                                 }
@@ -3078,8 +3018,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 OutlinedTextField(value = girilenNickSifre,
                         colors = diyalogAlanRenkleri(geceModu),
                     onValueChange = { girilenNickSifre = it },
-                    label = { Text("Nick şifresi") }, singleLine = false,
-                    maxLines = 5,
+                    label = { Text("Nick şifresi") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation())
@@ -3452,8 +3391,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             text = {
                 OutlinedTextField(value = girilenSunucu, onValueChange = { girilenSunucu = it },
                         colors = diyalogAlanRenkleri(geceModu),
-                    singleLine = false,
-                    maxLines = 5, modifier = Modifier.fillMaxWidth())
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -3504,8 +3442,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
             Spacer(modifier = Modifier.height(40.dp))
             OutlinedTextField(value = nick, onValueChange = { nick = it },
-                label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = false,
-                    maxLines = 5,
+                label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = if (geceModu) Color.White else Color.Black,
                     unfocusedTextColor = if (geceModu) Color.White else Color.Black,
@@ -4357,11 +4294,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             Row {
                                 sira.forEach { e ->
                                     Text(e, fontSize = 26.sp, modifier = Modifier.clickable {
-                                        val bas = (mesajAlani?.selectionStart
-                                            ?: yazilanMesaj.selection.start)
+                                        val bas = yazilanMesaj.selection.start
                                             .coerceIn(0, yazilanMesaj.text.length)
-                                        val son = (mesajAlani?.selectionEnd
-                                            ?: yazilanMesaj.selection.end)
+                                        val son = yazilanMesaj.selection.end
                                             .coerceIn(bas, yazilanMesaj.text.length)
                                         val yeni = yazilanMesaj.text.substring(0, bas) + e +
                                             yazilanMesaj.text.substring(son)
@@ -4416,8 +4351,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                 colors = diyalogAlanRenkleri(geceModu),
                                 onValueChange = { yeniHazirMesaj = it },
                                 placeholder = { Text("Yeni hazır mesaj") },
-                                singleLine = false,
-                    maxLines = 5,
+                                singleLine = true,
                                 modifier = Modifier.weight(1f))
                             TextButton(onClick = {
                                 val yeni = yeniHazirMesaj.trim()
@@ -4510,142 +4444,60 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 10.dp, vertical = 10.dp))
-            // Mesaj kutusu Android'in kendi EditText'i: cok
-            // satirli, en fazla 4 satir buyur, sonra icinden
-            // kayar. Imlec tutamaci kenara suruklenince yazi
-            // da imlecle birlikte kayar ve buyutec balonu
-            // dogru yeri gosterir (Compose alaninda dis
-            // kaydirma balonu siyah/yanlis gosteriyordu).
-            Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp,
-                    max = ((yaziBoyutu + 2) * 5.2f + 20).dp)
+            Box(modifier = Modifier.weight(1f).height(42.dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.TopStart) {
-                AndroidView(
-                    factory = { ctx ->
-                        var basY = 0f
-                        var sonY = 0f
-                        var elleKaydiriyor = false
-                        EditText(ctx).also { mesajAlani = it }.apply {
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            hint = "Bir mesaj girin"
-                            maxLines = 4
-                            minLines = 1
-                            gravity = Gravity.TOP or Gravity.START
-                            inputType = InputType.TYPE_CLASS_TEXT or
-                                InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                            isVerticalScrollBarEnabled = false
-                            setPadding(0, (10 * resources.displayMetrics.density).toInt(),
-                                0, (10 * resources.displayMetrics.density).toInt())
-                            // Yaziyi elle surukleyince de kaysin:
-                            // dikey surukleme kaydirma olur, dokunma
-                            // ve tutamac surukleme aynen calisir.
-                            setOnTouchListener { alan, olay ->
-                                when (olay.actionMasked) {
-                                    android.view.MotionEvent.ACTION_DOWN -> {
-                                        basY = olay.y; sonY = olay.y
-                                        elleKaydiriyor = false
-                                        false
-                                    }
-                                    android.view.MotionEvent.ACTION_MOVE -> {
-                                        if (!elleKaydiriyor &&
-                                            kotlin.math.abs(olay.y - basY) >
-                                                24 * resources.displayMetrics.density) {
-                                            elleKaydiriyor = true
-                                            sonY = olay.y
-                                        }
-                                        if (elleKaydiriyor) {
-                                            val duzen = layout
-                                            if (duzen != null) {
-                                                val enFazla = (duzen.height -
-                                                    (height - paddingTop -
-                                                        paddingBottom))
-                                                    .coerceAtLeast(0)
-                                                val yeni = (scrollY +
-                                                    (sonY - olay.y).toInt())
-                                                    .coerceIn(0, enFazla)
-                                                scrollTo(0, yeni)
-                                            }
-                                            sonY = olay.y
-                                            true
-                                        } else false
-                                    }
-                                    android.view.MotionEvent.ACTION_UP,
-                                    android.view.MotionEvent.ACTION_CANCEL -> {
-                                        val sonuc = elleKaydiriyor
-                                        elleKaydiriyor = false
-                                        sonuc
-                                    }
-                                    else -> false
-                                }
-                            }
-                            setOnFocusChangeListener { _, odak ->
-                                mesajGirisiOdakli = odak
-                            }
-                            setOnKeyListener { _, keyCode, olay ->
-                                if (olay.action != android.view.KeyEvent.ACTION_DOWN) false
-                                else when (keyCode) {
-                                    android.view.KeyEvent.KEYCODE_DPAD_UP ->
-                                        gecmisteGezin(1)
-                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN ->
-                                        gecmisteGezin(-1)
-                                    else -> false
-                                }
-                            }
-                            addTextChangedListener(object : TextWatcher {
-                                override fun beforeTextChanged(
-                                    t: CharSequence?, a: Int, b: Int, c: Int) {}
-                                override fun onTextChanged(
-                                    t: CharSequence?, a: Int, b: Int, c: Int) {}
-                                override fun afterTextChanged(e: Editable?) {
-                                    val ham = e?.toString() ?: ""
-                                    val temiz = ham.replace('\n', ' ')
-                                    if (temiz != ham) {
-                                        val imlec = selectionStart
-                                        setText(temiz)
-                                        setSelection(imlec.coerceIn(0, temiz.length))
-                                        return
-                                    }
-                                    if (temiz != yazilanMesaj.text) {
-                                        yazilanMesaj = TextFieldValue(temiz,
-                                            TextRange(selectionStart.coerceIn(0, temiz.length),
-                                                selectionEnd.coerceIn(0, temiz.length)))
-                                        tabSira = 0; tabOnEk = ""
-                                    }
-                                }
-                            })
+                contentAlignment = Alignment.CenterStart) {
+                if (yazilanMesaj.text.isEmpty()) {
+                    Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
+                        color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
+                }
+                // Alan, gorunen kutu genisliginden dar olamaz (bosken
+                // de dokunma alani tam genisliktir); metin uzadikca
+                // alan metin kadar genisler ve yatay kaydirma ile
+                // imlecin oldugu kisim gosterilir.
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()
+                    .onSizeChanged { mesajKutusuGenislikPx = it.width }) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = yazilanMesaj,
+                    onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = (yaziBoyutu + 2).sp,
+                        color = if (geceModu) Color.White else Color.Black),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                        if (geceModu) Color.White else Color.Black),
+                    onTextLayout = { duzen ->
+                        val uzunluk = duzen.layoutInput.text.length
+                        val basX = duzen.getCursorRect(
+                            yazilanMesaj.selection.start
+                                .coerceIn(0, uzunluk)).left
+                        val sonX = duzen.getCursorRect(
+                            yazilanMesaj.selection.end
+                                .coerceIn(0, uzunluk)).left
+                        if (kotlin.math.abs(basX - imlecBasX) > 0.5f) {
+                            imlecBasX = basX
+                        }
+                        if (kotlin.math.abs(sonX - imlecSonX) > 0.5f) {
+                            imlecSonX = sonX
                         }
                     },
-                    update = { alan ->
-                        // Degismediyse dokunma: her yenilemede
-                        // ayarlamak yerlesimi tekrar hesaplatip
-                        // kasmaya yol aciyordu.
-                        val istenenBoyut = (yaziBoyutu + 2) *
-                            alan.resources.displayMetrics.scaledDensity
-                        if (kotlin.math.abs(alan.textSize - istenenBoyut) > 0.5f) {
-                            alan.textSize = (yaziBoyutu + 2).toFloat()
-                        }
-                        val istenenRenk = if (geceModu)
-                            android.graphics.Color.WHITE
-                            else android.graphics.Color.BLACK
-                        if (alan.currentTextColor != istenenRenk) {
-                            alan.setTextColor(istenenRenk)
-                            alan.setHintTextColor(if (geceModu)
-                                android.graphics.Color.rgb(176, 176, 176)
-                                else android.graphics.Color.GRAY)
-                        }
-                        if (alan.text.toString() != yazilanMesaj.text) {
-                            alan.setText(yazilanMesaj.text)
-                            alan.setSelection(
-                                yazilanMesaj.selection.start.coerceIn(
-                                    0, yazilanMesaj.text.length),
-                                yazilanMesaj.selection.end.coerceIn(
-                                    0, yazilanMesaj.text.length))
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = 42.dp))
+                    modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
+                        .widthIn(min = maxWidth)
+                        .onFocusChanged { mesajGirisiOdakli = it.isFocused }
+                        // Donanim klavyesi/emulatorde yukari-asagi ok
+                        // tuslari da gecmiste gezinir (ses tuslariyla
+                        // ayni is).
+                        .onPreviewKeyEvent { olay ->
+                            if (olay.type != KeyEventType.KeyDown) false
+                            else when (olay.key) {
+                                Key.DirectionUp -> gecmisteGezin(1)
+                                Key.DirectionDown -> gecmisteGezin(-1)
+                                else -> false
+                            }
+                        })
+                }
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
