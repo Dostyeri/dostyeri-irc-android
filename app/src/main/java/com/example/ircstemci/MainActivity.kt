@@ -7,6 +7,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.widget.Toast
+import android.widget.EditText
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.InputType
+import android.view.Gravity
+import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -4498,88 +4504,101 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 10.dp, vertical = 10.dp))
-            // Kaydirma kutuda: TextFieldValue overload'inda
-            // scrollState parametresi yok (sadece TextFieldState
-            // overload'inda var), o yuzden durum verticalScroll
-            // ile kutuya verilir; imlec kenara gelince yukaridaki
-            // etki yaziyi da onunla kaydirir.
-            // Kutu en fazla 4 satir buyur; sonrasi icinden kayar.
+            // Mesaj kutusu Android'in kendi EditText'i: cok
+            // satirli, en fazla 4 satir buyur, sonra icinden
+            // kayar. Imlec tutamaci kenara suruklenince yazi
+            // da imlecle birlikte kayar ve buyutec balonu
+            // dogru yeri gosterir (Compose alaninda dis
+            // kaydirma balonu siyah/yanlis gosteriyordu).
             Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp,
                     max = ((yaziBoyutu + 2) * 5.2f + 20).dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                .onSizeChanged {
-                    mesajKutusuYukseklikPx = it.height
-                }
-                .verticalScroll(mesajKaydirmaDurumu)
                 .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.TopStart) {
-                if (yazilanMesaj.text.isEmpty()) {
-                    Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
-                        color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray,
-                        modifier = Modifier.padding(vertical = 10.dp))
-                }
-                // Cok satirli alan: kutu 4 satira kadar buyur,
-                // sonra kutu icinden dikey kayar.
-                androidx.compose.foundation.text.BasicTextField(
-                    value = yazilanMesaj,
-                    onValueChange = { yeni: TextFieldValue ->
-                        // Metin ayni, secim degistiyse tutamac
-                        // surukleniyor demektir: suruklenen ucu,
-                        // yonu ve zamani kaydet. Imlec ilerletilmez.
-                        if (yeni.text == yazilanMesaj.text &&
-                            yeni.selection != yazilanMesaj.selection) {
-                            val eski = yazilanMesaj.selection
-                            val aktif = when {
-                                yeni.selection.end != eski.end ->
-                                    yeni.selection.end
-                                yeni.selection.start != eski.start ->
-                                    yeni.selection.start
-                                else -> yeni.selection.end
+                AndroidView(
+                    factory = { ctx ->
+                        object : EditText(ctx) {
+                            override fun onSelectionChanged(
+                                selStart: Int, selEnd: Int) {
+                                super.onSelectionChanged(selStart, selEnd)
+                                val metin = text?.toString() ?: ""
+                                if (metin == yazilanMesaj.text &&
+                                    (yazilanMesaj.selection.start != selStart ||
+                                     yazilanMesaj.selection.end != selEnd)) {
+                                    yazilanMesaj = yazilanMesaj.copy(
+                                        selection = TextRange(
+                                            selStart.coerceIn(0, metin.length),
+                                            selEnd.coerceIn(0, metin.length)))
+                                }
                             }
-                            val eskiAktif = aktifImlecOffset
-                                .coerceIn(0, yeni.text.length)
-                            if (aktif != eskiAktif) {
-                                sonImlecYonu =
-                                    if (aktif > eskiAktif) 1 else -1
+                        }.apply {
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            hint = "Bir mesaj girin"
+                            maxLines = 4
+                            minLines = 1
+                            gravity = Gravity.TOP or Gravity.START
+                            inputType = InputType.TYPE_CLASS_TEXT or
+                                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                            isVerticalScrollBarEnabled = false
+                            setPadding(0, (10 * resources.displayMetrics.density).toInt(),
+                                0, (10 * resources.displayMetrics.density).toInt())
+                            setOnFocusChangeListener { _, odak ->
+                                mesajGirisiOdakli = odak
                             }
-                            aktifImlecOffset = aktif
-                            sonImlecHareketi =
-                                System.currentTimeMillis()
-                        } else {
-                            aktifImlecOffset = yeni.selection.end
-                            sonImlecYonu = 0
+                            setOnKeyListener { _, keyCode, olay ->
+                                if (olay.action != android.view.KeyEvent.ACTION_DOWN) false
+                                else when (keyCode) {
+                                    android.view.KeyEvent.KEYCODE_DPAD_UP ->
+                                        gecmisteGezin(1)
+                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN ->
+                                        gecmisteGezin(-1)
+                                    else -> false
+                                }
+                            }
+                            addTextChangedListener(object : TextWatcher {
+                                override fun beforeTextChanged(
+                                    t: CharSequence?, a: Int, b: Int, c: Int) {}
+                                override fun onTextChanged(
+                                    t: CharSequence?, a: Int, b: Int, c: Int) {}
+                                override fun afterTextChanged(e: Editable?) {
+                                    val ham = e?.toString() ?: ""
+                                    val temiz = ham.replace('\n', ' ')
+                                    if (temiz != ham) {
+                                        val imlec = selectionStart
+                                        setText(temiz)
+                                        setSelection(imlec.coerceIn(0, temiz.length))
+                                        return
+                                    }
+                                    if (temiz != yazilanMesaj.text) {
+                                        yazilanMesaj = TextFieldValue(temiz,
+                                            TextRange(selectionStart.coerceIn(0, temiz.length),
+                                                selectionEnd.coerceIn(0, temiz.length)))
+                                        tabSira = 0; tabOnEk = ""
+                                    }
+                                }
+                            })
                         }
-                        yazilanMesaj = yeni.copy(
-                            text = yeni.text.replace('\n', ' '))
-                        tabSira = 0; tabOnEk = ""
                     },
-                    singleLine = false,
-                    maxLines = Int.MAX_VALUE,
-                    onTextLayout = { duzen:
-                        androidx.compose.ui.text.TextLayoutResult ->
-                        mesajDuzeni = duzen
+                    update = { alan ->
+                        alan.textSize = (yaziBoyutu + 2).toFloat()
+                        alan.setTextColor(if (geceModu)
+                            android.graphics.Color.WHITE
+                            else android.graphics.Color.BLACK)
+                        alan.setHintTextColor(if (geceModu)
+                            android.graphics.Color.rgb(176, 176, 176)
+                            else android.graphics.Color.GRAY)
+                        if (alan.text.toString() != yazilanMesaj.text) {
+                            alan.setText(yazilanMesaj.text)
+                            alan.setSelection(
+                                yazilanMesaj.selection.start.coerceIn(
+                                    0, yazilanMesaj.text.length),
+                                yazilanMesaj.selection.end.coerceIn(
+                                    0, yazilanMesaj.text.length))
+                        }
                     },
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = (yaziBoyutu + 2).sp,
-                        color = if (geceModu) Color.White else Color.Black),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
-                        if (geceModu) Color.White else Color.Black),
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = 42.dp)
-                        .padding(vertical = 10.dp)
-                        .onFocusChanged { mesajGirisiOdakli = it.isFocused }
-                        // Donanim klavyesi/emulatorde yukari-asagi ok
-                        // tuslari da gecmiste gezinir (ses tuslariyla
-                        // ayni is).
-                        .onPreviewKeyEvent { olay ->
-                            if (olay.type != KeyEventType.KeyDown) false
-                            else when (olay.key) {
-                                Key.DirectionUp -> gecmisteGezin(1)
-                                Key.DirectionDown -> gecmisteGezin(-1)
-                                else -> false
-                            }
-                        })
+                        .heightIn(min = 42.dp))
             }
             Text("➤", fontSize = 26.sp, color = Color.Gray,
                 modifier = Modifier.clickable {
