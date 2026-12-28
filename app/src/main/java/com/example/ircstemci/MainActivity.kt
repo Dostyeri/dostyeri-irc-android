@@ -749,13 +749,74 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     // donmesin, yanindaki pencereye gitsin).
     var oncekiPencereler by remember { mutableStateOf(pencereler) }
     var yazilanMesaj by remember { mutableStateOf(TextFieldValue("")) }
-    // Mesaj kutusu tek satir kalir ama uzun metinde yatay kayar.
-    // Tek basina singleLine BasicTextField, klavyede bosluk tusuna
-    // basili tutup imleci kaydirirken de ekrandan imlec tutamacini
-    // suruklerken de metni imlecin arkasindan kaydirmiyordu; imlec
-    // kutunun gorunen kenarina gelince basa/sona ulasilamiyordu
-    // (Ali, 2026-12-25). Bu yuzden kaydirma disaridan yapilir ve
-    // imlec her zaman gorunen alanda tutulur (asagidaki etki).
+    // Mesaj kutusu cok satirli: yazdikca 5 satira kadar buyur,
+    // sonra icinden kayar. Uzun metinde (8-10 satir) imlec
+    // tutamaci yukari/asagi suruklenirken gizli satirlara tek
+    // seferde ulasilamiyordu; imleci birakip yaziyi kaydirip
+    // tekrar tutmak gerekiyordu (Ali, 2026-12-28). Bu yuzden
+    // kaydirma durumu disaridan verilir ve imlecin satiri
+    // kenara yaklasinca yazi da imlecle birlikte satir satir
+    // kaydirilir. Imlecin kendisi programatik ilerletilmez
+    // (onceki denemede imlec kendi kendine kaciyordu); sadece
+    // gorunen alan kayar, imlec parmagin altinda kalir.
+    val mesajKaydirmaDurumu = rememberScrollState()
+    var mesajKutusuYukseklikPx by remember { mutableIntStateOf(0) }
+    var imlecUstPx by remember { mutableFloatStateOf(0f) }
+    var imlecAltPx by remember { mutableFloatStateOf(0f) }
+    // Suruklenen secim ucu ve son hareket yonu/zamani:
+    // tutamac ayri pencerede suruklendigi icin parmak konumu
+    // kutudan gorulmez, yon secim degisiminden anlasilir.
+    var aktifImlecOffset by remember { mutableIntStateOf(0) }
+    var sonImlecYonu by remember { mutableIntStateOf(0) }
+    var sonImlecHareketi by remember { mutableStateOf(0L) }
+    LaunchedEffect(imlecUstPx, imlecAltPx, mesajKutusuYukseklikPx,
+        mesajKaydirmaDurumu.maxValue, sonImlecHareketi) {
+        if (mesajKutusuYukseklikPx <= 0) return@LaunchedEffect
+        val satirYuksekligi = (imlecAltPx - imlecUstPx)
+            .coerceAtLeast(1f)
+        // Imlec satiri gorunen alanin disina cikiyorsa once
+        // gorunur yap; hareket yonunde bir satir pay birak ki
+        // gizli satir parmagin altina gelsin.
+        fun gorunurYap() {
+            val gorunenUst = mesajKaydirmaDurumu.value.toFloat()
+            val gorunenAlt = gorunenUst + mesajKutusuYukseklikPx
+            val ustPay = if (sonImlecYonu < 0) satirYuksekligi else 0f
+            val altPay = if (sonImlecYonu > 0) satirYuksekligi else 0f
+            val hedef = when {
+                imlecUstPx - ustPay < gorunenUst ->
+                    (imlecUstPx - ustPay).toInt()
+                imlecAltPx + altPay > gorunenAlt ->
+                    (imlecAltPx + altPay - mesajKutusuYukseklikPx).toInt()
+                else -> return
+            }.coerceIn(0, mesajKaydirmaDurumu.maxValue)
+            if (kotlin.math.abs(hedef - mesajKaydirmaDurumu.value) > 1) {
+                mesajKaydirmaDurumu.scrollTo(hedef)
+            }
+        }
+        gorunurYap()
+        // Parmak kenarda tutulmaya devam ediyorsa (secim
+        // degisimi tazeleniyorsa) yazi satir satir kaymaya
+        // devam etsin; el kalkinca kisa surede durur, imlec
+        // yerinde kalir. Kaydirilacak yer kalmadiysa durur.
+        while (sonImlecYonu != 0 &&
+            System.currentTimeMillis() - sonImlecHareketi < 450 &&
+            ((sonImlecYonu < 0 && mesajKaydirmaDurumu.value > 0 &&
+                imlecUstPx - mesajKaydirmaDurumu.value <
+                    satirYuksekligi * 1.5f) ||
+             (sonImlecYonu > 0 &&
+                mesajKaydirmaDurumu.value <
+                    mesajKaydirmaDurumu.maxValue &&
+                imlecAltPx - (mesajKaydirmaDurumu.value +
+                    mesajKutusuYukseklikPx) > -satirYuksekligi * 1.5f))) {
+            kotlinx.coroutines.delay(150)
+            if (System.currentTimeMillis() - sonImlecHareketi >= 450) break
+            val hedef = (mesajKaydirmaDurumu.value +
+                (sonImlecYonu * satirYuksekligi).toInt())
+                .coerceIn(0, mesajKaydirmaDurumu.maxValue)
+            if (hedef == mesajKaydirmaDurumu.value) break
+            mesajKaydirmaDurumu.scrollTo(hedef)
+        }
+    }
     var seciliKullanici by remember { mutableStateOf<String?>(null) }
     // Kick/ban onayi bekleyen hareket: (hareket, hedef kullanici)
     var onayHareket by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -4428,15 +4489,60 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
                 }
-                // Alan, gorunen kutu genisliginden dar olamaz (bosken
-                // de dokunma alani tam genisliktir); metin uzadikca
-                // alan metin kadar genisler ve yatay kaydirma ile
-                // imlecin oldugu kisim gosterilir.
+                // Cok satirli alan: 5 satira kadar buyur, sonra
+                // icinden dikey kayar. Kaydirma durumu disaridan
+                // verilir ki imlec kenara gelince yazi da onunla
+                // kaysin (yukaridaki etki).
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
-                    onValueChange = { yazilanMesaj = it.copy(text = it.text.replace('\n', ' ')); tabSira = 0; tabOnEk = "" },
+                    onValueChange = { yeni ->
+                        // Metin ayni, secim degistiyse tutamac
+                        // surukleniyor demektir: suruklenen ucu,
+                        // yonu ve zamani kaydet. Imlec ilerletilmez.
+                        if (yeni.text == yazilanMesaj.text &&
+                            yeni.selection != yazilanMesaj.selection) {
+                            val eski = yazilanMesaj.selection
+                            val aktif = when {
+                                yeni.selection.end != eski.end ->
+                                    yeni.selection.end
+                                yeni.selection.start != eski.start ->
+                                    yeni.selection.start
+                                else -> yeni.selection.end
+                            }
+                            val eskiAktif = aktifImlecOffset
+                                .coerceIn(0, yeni.text.length)
+                            if (aktif != eskiAktif) {
+                                sonImlecYonu =
+                                    if (aktif > eskiAktif) 1 else -1
+                            }
+                            aktifImlecOffset = aktif
+                            sonImlecHareketi =
+                                System.currentTimeMillis()
+                        } else {
+                            aktifImlecOffset = yeni.selection.end
+                            sonImlecYonu = 0
+                        }
+                        yazilanMesaj = yeni.copy(
+                            text = yeni.text.replace('\n', ' '))
+                        tabSira = 0; tabOnEk = ""
+                    },
                     singleLine = false,
                     maxLines = 5,
+                    scrollState = mesajKaydirmaDurumu,
+                    onTextLayout = { duzen ->
+                        val secim = yazilanMesaj.selection
+                        val offset = if (secim.collapsed) secim.start
+                            else aktifImlecOffset.coerceIn(
+                                secim.start, secim.end)
+                            .coerceIn(0, yazilanMesaj.text.length)
+                        val dikdortgen = duzen.getCursorRect(offset)
+                        if (kotlin.math.abs(dikdortgen.top - imlecUstPx) > 0.5f) {
+                            imlecUstPx = dikdortgen.top
+                        }
+                        if (kotlin.math.abs(dikdortgen.bottom - imlecAltPx) > 0.5f) {
+                            imlecAltPx = dikdortgen.bottom
+                        }
+                    },
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color.White else Color.Black),
@@ -4444,6 +4550,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         if (geceModu) Color.White else Color.Black),
                     modifier = Modifier.fillMaxWidth()
                         .padding(vertical = 10.dp)
+                        .onSizeChanged {
+                            mesajKutusuYukseklikPx = it.height
+                        }
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
