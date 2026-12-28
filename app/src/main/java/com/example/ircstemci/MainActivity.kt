@@ -37,6 +37,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -4480,22 +4481,30 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 10.dp, vertical = 10.dp))
+            // Kaydirma kutuda: TextFieldValue overload'inda
+            // scrollState parametresi yok (sadece TextFieldState
+            // overload'inda var), o yuzden durum verticalScroll
+            // ile kutuya verilir; imlec kenara gelince yukaridaki
+            // etki yaziyi da onunla kaydirir.
             Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp, max = 150.dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                .onSizeChanged {
+                    mesajKutusuYukseklikPx = it.height
+                }
+                .verticalScroll(mesajKaydirmaDurumu)
                 .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart) {
+                contentAlignment = Alignment.TopStart) {
                 if (yazilanMesaj.text.isEmpty()) {
                     Text("Bir mesaj girin", fontSize = (yaziBoyutu + 2).sp,
-                        color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray)
+                        color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray,
+                        modifier = Modifier.padding(vertical = 10.dp))
                 }
-                // Cok satirli alan: 5 satira kadar buyur, sonra
-                // icinden dikey kayar. Kaydirma durumu disaridan
-                // verilir ki imlec kenara gelince yazi da onunla
-                // kaysin (yukaridaki etki).
+                // Cok satirli alan: kutu 150dp'ye (yaklasik 5 satir)
+                // kadar buyur, sonra kutu icinden dikey kayar.
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
-                    onValueChange = { yeni ->
+                    onValueChange = { yeni: TextFieldValue ->
                         // Metin ayni, secim degistiyse tutamac
                         // surukleniyor demektir: suruklenen ucu,
                         // yonu ve zamani kaydet. Imlec ilerletilmez.
@@ -4527,20 +4536,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         tabSira = 0; tabOnEk = ""
                     },
                     singleLine = false,
-                    maxLines = 5,
-                    scrollState = mesajKaydirmaDurumu,
-                    onTextLayout = { duzen ->
+                    maxLines = Int.MAX_VALUE,
+                    onTextLayout = { duzen:
+                        androidx.compose.ui.text.TextLayoutResult ->
                         val secim = yazilanMesaj.selection
                         val offset = if (secim.collapsed) secim.start
                             else aktifImlecOffset.coerceIn(
                                 secim.start, secim.end)
                             .coerceIn(0, yazilanMesaj.text.length)
                         val dikdortgen = duzen.getCursorRect(offset)
-                        if (kotlin.math.abs(dikdortgen.top - imlecUstPx) > 0.5f) {
-                            imlecUstPx = dikdortgen.top
+                        // Alanin ust boslugu (10dp) kaydirma
+                        // icerigindeki konuma eklenir ki etki
+                        // dogru yere kaydirsin.
+                        val ustBoslukPx = with(yogunluk) { 10.dp.toPx() }
+                        val yeniUst = dikdortgen.top + ustBoslukPx
+                        val yeniAlt = dikdortgen.bottom + ustBoslukPx
+                        if (kotlin.math.abs(yeniUst - imlecUstPx) > 0.5f) {
+                            imlecUstPx = yeniUst
                         }
-                        if (kotlin.math.abs(dikdortgen.bottom - imlecAltPx) > 0.5f) {
-                            imlecAltPx = dikdortgen.bottom
+                        if (kotlin.math.abs(yeniAlt - imlecAltPx) > 0.5f) {
+                            imlecAltPx = yeniAlt
                         }
                     },
                     textStyle = androidx.compose.ui.text.TextStyle(
@@ -4549,10 +4564,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(
                         if (geceModu) Color.White else Color.Black),
                     modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 42.dp)
                         .padding(vertical = 10.dp)
-                        .onSizeChanged {
-                            mesajKutusuYukseklikPx = it.height
-                        }
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
