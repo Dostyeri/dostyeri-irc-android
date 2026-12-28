@@ -778,7 +778,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
         // Imlec satiri gorunen alanin disina cikiyorsa once
         // gorunur yap; hareket yonunde bir satir pay birak ki
         // gizli satir parmagin altina gelsin.
-        fun gorunurYap() {
+        suspend fun gorunurYap() {
             val gorunenUst = mesajKaydirmaDurumu.value.toFloat()
             val gorunenAlt = gorunenUst + mesajKutusuYukseklikPx
             val ustPay = if (sonImlecYonu < 0) satirYuksekligi else 0f
