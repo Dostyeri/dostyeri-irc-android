@@ -2618,6 +2618,24 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun yoksayiliyorMu(hamKullanici: String): Boolean =
         yoksayilanlar.contains(temizNick(hamKullanici).lowercase())
 
+    // Ozel kilitleme: +D modu ozel mesajlari kapatir.
+    var ozelKilitAcik = false
+        private set
+    fun ozelKilitDegistir() {
+        ozelKilitAcik = !ozelKilitAcik
+        val isaret = if (ozelKilitAcik) "+D" else "-D"
+        scope.launch(Dispatchers.IO) { hamGonder("MODE $aktifNick $isaret") }
+        mesajEkle("Sunucu", if (ozelKilitAcik)
+            "** Özel kilitleme açıldı, özel mesajlar kapalı"
+            else "** Özel kilitleme kapatıldı, özel mesajlar açık")
+    }
+    fun engellenenler(): List<String> = yoksayilanlar.sorted()
+    fun engelEkle(nick: String) {
+        val n = nick.trim().lowercase()
+        if (n.isNotEmpty()) yoksayilanlar.add(n)
+    }
+    fun engelKaldir(nick: String) { yoksayilanlar.remove(nick.lowercase()) }
+
     // Davet hata/uyari satirlari ayni metinle ust uste spam
     // olmasin: ayni uyari 15 saniye icinde tekrar yazilmaz.
     private val sonDavetUyarisi = mutableMapOf<String, Long>()
