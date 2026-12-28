@@ -770,9 +770,26 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     var aktifImlecOffset by remember { mutableIntStateOf(0) }
     var sonImlecYonu by remember { mutableIntStateOf(0) }
     var sonImlecHareketi by remember { mutableStateOf(0L) }
-    LaunchedEffect(imlecUstPx, imlecAltPx, mesajKutusuYukseklikPx,
+    // onTextLayout secim degisince tekrar cagrilmaz; duzen
+    // saklanir, imlec konumu her secim degisiminde buradan
+    // yeniden hesaplanir (yoksa konum sonda takili kaliyor,
+    // imlec yukari cikiyor ama yazi inmiyordu).
+    var mesajDuzeni by remember {
+        mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val mesajYogunluk = LocalDensity.current
+    LaunchedEffect(yazilanMesaj.selection, aktifImlecOffset,
+        mesajDuzeni, mesajKutusuYukseklikPx,
         mesajKaydirmaDurumu.maxValue, sonImlecHareketi) {
         if (mesajKutusuYukseklikPx <= 0) return@LaunchedEffect
+        val duzen = mesajDuzeni ?: return@LaunchedEffect
+        val secim = yazilanMesaj.selection
+        val offset = if (secim.collapsed) secim.start
+            else aktifImlecOffset.coerceIn(secim.start, secim.end)
+            .coerceIn(0, yazilanMesaj.text.length)
+        val dikdortgen = duzen.getCursorRect(offset)
+        val ustBoslukPx = with(mesajYogunluk) { 10.dp.toPx() }
+        imlecUstPx = dikdortgen.top + ustBoslukPx
+        imlecAltPx = dikdortgen.bottom + ustBoslukPx
         val satirYuksekligi = (imlecAltPx - imlecUstPx)
             .coerceAtLeast(1f)
         // Imlec satiri gorunen alanin disina cikiyorsa once
@@ -4541,24 +4558,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     maxLines = Int.MAX_VALUE,
                     onTextLayout = { duzen:
                         androidx.compose.ui.text.TextLayoutResult ->
-                        val secim = yazilanMesaj.selection
-                        val offset = if (secim.collapsed) secim.start
-                            else aktifImlecOffset.coerceIn(
-                                secim.start, secim.end)
-                            .coerceIn(0, yazilanMesaj.text.length)
-                        val dikdortgen = duzen.getCursorRect(offset)
-                        // Alanin ust boslugu (10dp) kaydirma
-                        // icerigindeki konuma eklenir ki etki
-                        // dogru yere kaydirsin.
-                        val ustBoslukPx = with(yogunluk) { 10.dp.toPx() }
-                        val yeniUst = dikdortgen.top + ustBoslukPx
-                        val yeniAlt = dikdortgen.bottom + ustBoslukPx
-                        if (kotlin.math.abs(yeniUst - imlecUstPx) > 0.5f) {
-                            imlecUstPx = yeniUst
-                        }
-                        if (kotlin.math.abs(yeniAlt - imlecAltPx) > 0.5f) {
-                            imlecAltPx = yeniAlt
-                        }
+                        mesajDuzeni = duzen
                     },
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
