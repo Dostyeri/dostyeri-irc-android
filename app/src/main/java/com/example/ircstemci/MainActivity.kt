@@ -4518,6 +4518,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.TopStart) {
                 AndroidView(
                     factory = { ctx ->
+                        var basY = 0f
+                        var sonY = 0f
+                        var elleKaydiriyor = false
                         object : EditText(ctx) {
                             override fun onSelectionChanged(
                                 selStart: Int, selEnd: Int) {
@@ -4543,6 +4546,48 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             isVerticalScrollBarEnabled = false
                             setPadding(0, (10 * resources.displayMetrics.density).toInt(),
                                 0, (10 * resources.displayMetrics.density).toInt())
+                            // Yaziyi elle surukleyince de kaysin:
+                            // dikey surukleme kaydirma olur, dokunma
+                            // ve tutamac surukleme aynen calisir.
+                            setOnTouchListener { alan, olay ->
+                                when (olay.actionMasked) {
+                                    android.view.MotionEvent.ACTION_DOWN -> {
+                                        basY = olay.y; sonY = olay.y
+                                        elleKaydiriyor = false
+                                        false
+                                    }
+                                    android.view.MotionEvent.ACTION_MOVE -> {
+                                        if (!elleKaydiriyor &&
+                                            kotlin.math.abs(olay.y - basY) >
+                                                24 * resources.displayMetrics.density) {
+                                            elleKaydiriyor = true
+                                            sonY = olay.y
+                                        }
+                                        if (elleKaydiriyor) {
+                                            val duzen = layout
+                                            if (duzen != null) {
+                                                val enFazla = (duzen.height -
+                                                    (height - paddingTop -
+                                                        paddingBottom))
+                                                    .coerceAtLeast(0)
+                                                val yeni = (scrollY +
+                                                    (sonY - olay.y).toInt())
+                                                    .coerceIn(0, enFazla)
+                                                scrollTo(0, yeni)
+                                            }
+                                            sonY = olay.y
+                                            true
+                                        } else false
+                                    }
+                                    android.view.MotionEvent.ACTION_UP,
+                                    android.view.MotionEvent.ACTION_CANCEL -> {
+                                        val sonuc = elleKaydiriyor
+                                        elleKaydiriyor = false
+                                        sonuc
+                                    }
+                                    else -> false
+                                }
+                            }
                             setOnFocusChangeListener { _, odak ->
                                 mesajGirisiOdakli = odak
                             }
