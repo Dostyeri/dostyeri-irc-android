@@ -3555,6 +3555,9 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     })
                     DropdownMenuItem(text = { Text(if (client.ozelKilitAcik) "Özel Kilitleme: Açık (kapat)" else "Özel Kilitleme: Kapalı (aç)", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         client.ozelKilitDegistir()
+                        Toast.makeText(context,
+                            if (client.ozelKilitAcik) "Özel mesajlar kapatıldı" else "Özel mesajlar açıldı",
+                            Toast.LENGTH_SHORT).show()
                         menuAcik = false
                     })
                     DropdownMenuItem(text = { Text("Engellenenler", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
