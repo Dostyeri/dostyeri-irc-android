@@ -200,6 +200,7 @@ class BaglantiServisi : Service() {
                 val nm = getSystemService(NotificationManager::class.java)
                 nm.cancel(BaglantiYasamDongusu.BILDIRIM_ID)
             } catch (_: Exception) { }
+            try { BaglantiYasamDongusu.wakeLockAl(applicationContext) } catch (_: Exception) { }
             return START_STICKY
         }
         val kanalId = "baglanti"
@@ -222,11 +223,13 @@ class BaglantiServisi : Service() {
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .build()
         }
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        } else {
-            startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim)
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            } else {
+                startForeground(BaglantiYasamDongusu.BILDIRIM_ID, bildirim)
+            }
+        } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
         // NOT_STICKY: surec olurse servis tek basina dirilip baglanti
         // yokken "bagli" bildirimi gostermesin; baglanti istemcisi de
         // surecle birlikte olur, dirilen servis bir ise yaramaz.

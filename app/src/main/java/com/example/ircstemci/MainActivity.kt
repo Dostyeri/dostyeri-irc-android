@@ -1533,8 +1533,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 val pm = context.getSystemService(Context.POWER_SERVICE)
                     as android.os.PowerManager
                 if (Build.VERSION.SDK_INT >= 23 &&
-                        !pm.isIgnoringBatteryOptimizations(context.packageName) &&
-                        !prefs.getBoolean("pilIzniSoruldu", false)) {
+                        !pm.isIgnoringBatteryOptimizations(context.packageName)) {
                     prefs.edit().putBoolean("pilIzniSoruldu", true).apply()
                     pilIzniDiyalogu = true
                 }
@@ -1897,6 +1896,10 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
     }
 
     val kanalModlari by client.kanalModlari.collectAsState()
+    val kanalKonulari by client.kanalKonulari.collectAsState()
+    val ozelKilitAcik by client.ozelKilitAcikAkis.collectAsState()
+    val engellenenler by client.engellenenlerAkis.collectAsState()
+    var engellenenlerAcik by remember { mutableStateOf(false) }
     val banListesi by client.banListesi.collectAsState()
     val banListesiYukleniyor by client.banListesiYukleniyor.collectAsState()
     val kanalModHatasi by client.kanalModHatasi.collectAsState()
@@ -2262,6 +2265,27 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
             }
         )
+    }
+    if (engellenenlerAcik) {
+        AlertDialog(
+            containerColor = if (geceModu) Color(0xFF1C1C1C) else Color.White,
+            titleContentColor = if (geceModu) Color.White else Color.Black,
+            textContentColor = if (geceModu) Color.White else Color.Black,
+            onDismissRequest = { engellenenlerAcik = false },
+            title = { Text("Engellenenler") },
+            text = { Column {
+                if (engellenenler.isEmpty()) Text("Engellenen yok")
+                engellenenler.forEach { nick ->
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(nick, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { client.engelKaldir(nick) }) {
+                            Text("Engeli kaldır") }
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = {
+                engellenenlerAcik = false }) { Text("Kapat") } })
     }
     if (pilIzniDiyalogu) {
         AlertDialog(
@@ -2719,6 +2743,32 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                     if (modBilgisi == null) {
                         Text("Kanal modları yükleniyor...")
                     } else {
+                        val mevcutKonu = kanalKonulari.entries.firstOrNull {
+                            it.key.equals(aktifPencere, true) }?.value ?: ""
+                        var konuMetni by remember(aktifPencere, mevcutKonu) {
+                            mutableStateOf(mevcutKonu) }
+                        val kendiPrefix = aktifKullanicilar.firstOrNull {
+                            it.trimStart('~','&','@','%','+').removeSuffix("[SM]").trim()
+                                .equals(client.gecerliNick, true) }?.firstOrNull()
+                        val konuYetkisi = 't' !in modBilgisi.modlar ||
+                            kendiPrefix in listOf('~','&','@','%')
+                        Text("Kanal konusu (topic)", fontWeight = FontWeight.Bold,
+                            fontSize = (yaziBoyutu + 2).sp)
+                        OutlinedTextField(value = konuMetni,
+                            colors = diyalogAlanRenkleri(geceModu),
+                            onValueChange = { konuMetni = it },
+                            enabled = konuYetkisi,
+                            placeholder = { Text("Konu yok") },
+                            modifier = Modifier.fillMaxWidth())
+                        if (konuYetkisi) {
+                            TextButton(onClick = {
+                                client.kanalKonusuDegistir(aktifPencere, konuMetni)
+                            }) { Text("Konuyu değiştir") }
+                        } else {
+                            Text("Konuyu sadece yetkililer değiştirebilir.",
+                                fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text("Mevcut modlar: +" + modBilgisi.modlar.ifBlank { "(yok)" },
                             fontSize = (yaziBoyutu + 1).sp, color = Color.Gray)
                         Spacer(modifier = Modifier.height(8.dp))
@@ -2730,7 +2780,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             's' to "Gizli kanal",
                             'k' to "Kanal şifresi",
                             'l' to "Kullanıcı limiti")
-                        LazyColumn(modifier = Modifier.height(360.dp)) {
+                        LazyColumn(modifier = Modifier.height(300.dp)) {
                             items(modListesi) { (mod, aciklama) ->
                                 val acikMi = mod in modBilgisi.modlar
                                 Column {
@@ -3576,6 +3626,17 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             client.banListesiIste(aktifPencere)
                         })
                     }
+                    DropdownMenuItem(text = { Text(if (ozelKilitAcik)
+                        "Özel Kilitleme: Açık (kapat)" else "Özel Kilitleme: Kapalı (aç)",
+                        color = if (geceModu) Color.White else Color.Black,
+                        fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        menuAcik = false; client.ozelKilitDegistir()
+                    })
+                    DropdownMenuItem(text = { Text("Engellenenler",
+                        color = if (geceModu) Color.White else Color.Black,
+                        fontSize = (yaziBoyutu + 3).sp) }, onClick = {
+                        menuAcik = false; engellenenlerAcik = true
+                    })
                     DropdownMenuItem(text = { Text("Tüm Bağlantıları Kes", color = if (geceModu) Color.White else Color.Black, fontSize = (yaziBoyutu + 3).sp) }, onClick = {
                         radyoKapat()
                         bildirimleriTemizle()
@@ -4289,7 +4350,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             "💪","🙌","👀","❤️","💖","💔",
                             "🔥","🎉","🌹","🌈","❄️","☕",
                             "🇹🇷","⭐","💯","🎵","⚽","🍀",
-                            "🌙","☀️","🎂","🍕","🍺","🎧")
+                            "🌙","☀️","🎂","🍕","🍺","🎧","🙂","😉","🥹","🫶")
                         items(emojiler.chunked(6)) { sira ->
                             Row {
                                 sira.forEach { e ->
@@ -4302,8 +4363,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                                             yazilanMesaj.text.substring(son)
                                         yazilanMesaj = TextFieldValue(yeni,
                                             TextRange(bas + e.length))
-                                        emojiAcik = false
-                                    }.padding(6.dp))
+                                        }.padding(6.dp))
                                 }
                             }
                         }
@@ -4444,7 +4504,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                         yazilanMesaj = TextFieldValue(yeniMetin, TextRange(yeniMetin.length))
                     }
                 }.padding(horizontal = 10.dp, vertical = 10.dp))
-            Box(modifier = Modifier.weight(1f).height(42.dp)
+            Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp, max = 112.dp)
                 .background(if (geceModu) Color(0xFF222222) else Color.White,
                     androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp),
@@ -4462,7 +4522,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 androidx.compose.foundation.text.BasicTextField(
                     value = yazilanMesaj,
                     onValueChange = { yazilanMesaj = it; tabSira = 0; tabOnEk = "" },
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 4,
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = (yaziBoyutu + 2).sp,
                         color = if (geceModu) Color.White else Color.Black),
@@ -4483,8 +4544,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             imlecSonX = sonX
                         }
                     },
-                    modifier = Modifier.horizontalScroll(mesajKaydirmaDurumu)
-                        .widthIn(min = maxWidth)
+                    modifier = Modifier.fillMaxWidth()
                         .onFocusChanged { mesajGirisiOdakli = it.isFocused }
                         // Donanim klavyesi/emulatorde yukari-asagi ok
                         // tuslari da gecmiste gezinir (ses tuslariyla
