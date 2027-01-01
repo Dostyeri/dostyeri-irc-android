@@ -1,5 +1,6 @@
 package com.example.ircstemci.irc
 
+import com.example.ircstemci.t
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2653,7 +2654,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun yoksayiliyorMu(hamKullanici: String): Boolean =
         yoksayilanlar.contains(temizNick(hamKullanici).lowercase())
 
-    // Ozel kilitleme: +D modu ozel mesajlari kapatir.
+    // Ozel mesajlar: +D modu ozel mesajlari kapatir.
     private val _ozelKilitAcik = MutableStateFlow(false)
     val ozelKilitAcikAkis: StateFlow<Boolean> = _ozelKilitAcik.asStateFlow()
     var ozelKilitAcik = false
@@ -2667,8 +2668,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         val isaret = if (ozelKilitAcik) "+D" else "-D"
         scope.launch(Dispatchers.IO) { hamGonder("MODE $aktifNick $isaret") }
         mesajEkle("Sunucu", if (ozelKilitAcik)
-            "** Özel kilitleme açıldı, özel mesajlar kapalı"
-            else "** Özel kilitleme kapatıldı, özel mesajlar açık")
+            "** " + t("Özel mesajlar kapalı")
+            else "** " + t("Özel mesajlar açık"))
     }
     fun engellenenler(): List<String> = yoksayilanlar.sorted()
     fun engelEkle(nick: String) {
