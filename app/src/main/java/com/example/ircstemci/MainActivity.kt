@@ -3516,7 +3516,28 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("⚙", color = Color.White, fontSize = 24.sp,
                     modifier = Modifier.clickable { ayarKategori = "secim"; ayarlarAcik = true }.padding(horizontal = 6.dp))
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            // Baglanmadan DostFM dinleme: mavi ust cubugun hemen
+            // altindaki beyaz alanda, logonun ustunde (Ali'nin
+            // isaretledigi yer). Play/durdur + ses ayari; baglaninca
+            // ayni radyo devam eder (radyoAc cift baslatmaz).
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 32.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = { radyoDegistir() }) {
+                    Text(when {
+                        radyoYukleniyor -> "⏳ Yükleniyor (iptal)"
+                        radyoCaliyor -> "⏹ DostFM Kapat"
+                        else -> "▶ DostFM Dinle"
+                    })
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text("🔊", fontSize = 18.sp)
+                Slider(value = radyoSes, onValueChange = { radyoSesAyarla(it) },
+                    modifier = Modifier.weight(1f)
+                        .semantics { contentDescription = "Radyo sesi" })
+            }
             Image(painter = painterResource(R.drawable.ic_dostyeri),
                 contentDescription = "DostyeriRC",
                 modifier = Modifier.height(150.dp))
@@ -3543,27 +3564,6 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
             BaglantiDurumYazisi(client, geceModu, pingli = false)
-            // Baglanmadan DostFM dinleme: play/durdur + ses ayari.
-            // Baglaninca ayni radyo devam eder (radyoAc cift baslatmaz).
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(onClick = { radyoDegistir() }) {
-                    Text(when {
-                        radyoYukleniyor -> "⏳ Yükleniyor (iptal)"
-                        radyoCaliyor -> "⏹ DostFM Kapat"
-                        else -> "▶ DostFM Dinle"
-                    })
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("🔊", fontSize = 18.sp)
-                Slider(value = radyoSes, onValueChange = { radyoSesAyarla(it) },
-                    modifier = Modifier.weight(1f)
-                        .semantics { contentDescription = "Radyo sesi" })
-            }
-            Spacer(modifier = Modifier.height(12.dp))
             Text("Farklı bir sunucuya bağlan", fontSize = (yaziBoyutu + 4).sp, color = temaRengi,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { girilenSunucu = ""; sunucuDialog = true }
