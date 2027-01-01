@@ -1038,6 +1038,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             denenenNickler.add(aktifNick.lowercase())
         }
         kayitTamam = false
+        // Yeni oturumda +D yoktur; kilit simgesi/menu eski
+        // oturumun durumunu gostermesin.
+        ozelKilitAcik = false
+        _ozelKilitAcik.value = false
         synchronized(notifyKilidi) { notifyDurumu.clear() }
         kickGeriGirisJoblari.values.forEach { it.cancel() }
         kickGeriGirisJoblari.clear()
@@ -1808,6 +1812,20 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     scope.launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(300)
                         hamGonder("MODE $hedef")
+                    }
+                }
+            } else if (hedef.equals(aktifNick, ignoreCase = true)) {
+                // Kendi nick modumuz: +D/-D elle komutla veya
+                // sunucudan degisse de kilit simgesi/menu gercek
+                // durumu gostersin.
+                var isaret = '+'
+                for (harf in degisiklik.substringBefore(" ")) {
+                    when (harf) {
+                        '+', '-' -> isaret = harf
+                        'D' -> {
+                            ozelKilitAcik = isaret == '+'
+                            _ozelKilitAcik.value = ozelKilitAcik
+                        }
                     }
                 }
             }
