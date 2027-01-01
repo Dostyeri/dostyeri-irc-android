@@ -293,6 +293,8 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     private fun logDisiIsaretle(pencere: String, satir: String) {
         val harita = logDisiSatirlar.getOrPut(pencere) { mutableMapOf() }
         harita[satir] = (harita[satir] ?: 0) + 1
+        // Gece boyu sinirsiz buyume yok: en eski kayitlar duser.
+        while (harita.size > 400) harita.remove(harita.keys.first())
     }
 
     private fun logaYazilacaklar(pencere: String,
@@ -745,6 +747,16 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     // Kanal modlari (324) ve ban listesi (367/368).
     private val _kanalModlari = MutableStateFlow<KanalModBilgisi?>(null)
     val kanalModlari: StateFlow<KanalModBilgisi?> = _kanalModlari.asStateFlow()
+    private val _kanalKonulari = MutableStateFlow<Map<String,String>>(emptyMap())
+    val kanalKonulari: StateFlow<Map<String,String>> = _kanalKonulari.asStateFlow()
+    private fun konuGuncelle(kanal: String, konu: String) {
+        val anahtar = _kanalKonulari.value.keys.firstOrNull { it.equals(kanal,true) } ?: kanal
+        _kanalKonulari.value = _kanalKonulari.value + (anahtar to konu)
+    }
+    fun kanalKonusuDegistir(kanal: String, konu: String) {
+        val temiz = konu.replace("\r"," ").replace("\n"," ").trim()
+        scope.launch(Dispatchers.IO) { hamGonder("TOPIC $kanal :$temiz") }
+    }
     private val _banListesi = MutableStateFlow<List<BanBilgisi>>(emptyList())
     val banListesi: StateFlow<List<BanBilgisi>> = _banListesi.asStateFlow()
     private val _banListesiYukleniyor = MutableStateFlow(false)
@@ -759,7 +771,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun kanalModlariIste(kanal: String) {
         _kanalModlari.value = null
         _kanalModHatasi.value = null
-        scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal") }
+        scope.launch(Dispatchers.IO) { hamGonder("MODE $kanal"); hamGonder("TOPIC $kanal") }
     }
 
     fun kanalModuDegistir(kanal: String, mod: Char, acik: Boolean,
@@ -1882,6 +1894,7 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                 else kalan.substringAfter(" ", missingDelimiterValue = "")
             if ((kanal.startsWith("#") || kanal.startsWith("&")) &&
                 _pencereler.value.any { it.equals(kanal, ignoreCase = true) }) {
+                konuGuncelle(kanal, konu)
                 mesajEkle(kanal, "** $nick $kanal konusunu değiştirdi: $konu")
                 girisIsaretle(kanonik(kanal))
             }
@@ -2285,13 +2298,17 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                     mesajEkle("Sunucu", "** ${kalan.substringAfter(" ", kalan)}")
                 "331" -> {
                     val kanal = kalan.substringBefore(" :").substringAfterLast(" ")
-                    if (kanal.startsWith("#") || kanal.startsWith("&"))
+                    if (kanal.startsWith("#") || kanal.startsWith("&")) {
+                        konuGuncelle(kanal, "")
                         mesajEkle(kanal, "** $kanal kanalının konusu yok")
+                    }
                 }
                 "332" -> {
                     val kanal = kalan.substringBefore(" :").substringAfterLast(" ")
-                    if (kanal.startsWith("#") || kanal.startsWith("&"))
+                    if (kanal.startsWith("#") || kanal.startsWith("&")) {
+                        konuGuncelle(kanal, kalan.substringAfter(" :"))
                         mesajEkle(kanal, "** Konu: ${kalan.substringAfter(" :")}")
+                    }
                 }
                 "333" -> {
                     // kanal ayarlayan zaman: kanalda bilgi satiri, ham degil
@@ -2600,12 +2617,12 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
                         mesajEkle(aktifPencere, "** Yoksayılanlar: " +
                             if (yoksayilanlar.isEmpty()) "(boş)" else yoksayilanlar.joinToString(", "))
                     } else {
-                        yoksayilanlar.add(arg.substringBefore(" ").lowercase())
+                        yoksayilanlar.add(arg.substringBefore(" ").lowercase()); engellenenleriYayinla()
                         mesajEkle(aktifPencere, "** ${arg.substringBefore(" ")} yoksayılıyor")
                     }
                 }
                 "unignore" -> {
-                    yoksayilanlar.remove(arg.substringBefore(" ").lowercase())
+                    yoksayilanlar.remove(arg.substringBefore(" ").lowercase()); engellenenleriYayinla()
                     mesajEkle(aktifPencere, "** ${arg.substringBefore(" ")} artık yoksayılmıyor")
                 }
                 else -> hamGonder(komutSatiri)
@@ -2619,10 +2636,16 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
         yoksayilanlar.contains(temizNick(hamKullanici).lowercase())
 
     // Ozel kilitleme: +D modu ozel mesajlari kapatir.
+    private val _ozelKilitAcik = MutableStateFlow(false)
+    val ozelKilitAcikAkis: StateFlow<Boolean> = _ozelKilitAcik.asStateFlow()
     var ozelKilitAcik = false
         private set
+    private val _engellenenler = MutableStateFlow<List<String>>(emptyList())
+    val engellenenlerAkis: StateFlow<List<String>> = _engellenenler.asStateFlow()
+    private fun engellenenleriYayinla() { _engellenenler.value = yoksayilanlar.sorted() }
     fun ozelKilitDegistir() {
         ozelKilitAcik = !ozelKilitAcik
+        _ozelKilitAcik.value = ozelKilitAcik
         val isaret = if (ozelKilitAcik) "+D" else "-D"
         scope.launch(Dispatchers.IO) { hamGonder("MODE $aktifNick $isaret") }
         mesajEkle("Sunucu", if (ozelKilitAcik)
@@ -2632,9 +2655,9 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
     fun engellenenler(): List<String> = yoksayilanlar.sorted()
     fun engelEkle(nick: String) {
         val n = nick.trim().lowercase()
-        if (n.isNotEmpty()) yoksayilanlar.add(n)
+        if (n.isNotEmpty()) { yoksayilanlar.add(n); engellenenleriYayinla() }
     }
-    fun engelKaldir(nick: String) { yoksayilanlar.remove(nick.lowercase()) }
+    fun engelKaldir(nick: String) { yoksayilanlar.remove(nick.lowercase()); engellenenleriYayinla() }
 
     // Davet hata/uyari satirlari ayni metinle ust uste spam
     // olmasin: ayni uyari 15 saniye icinde tekrar yazilmaz.
@@ -2699,10 +2722,10 @@ class IrcClient(private val scope: CoroutineScope, private val context: android.
             // Yoksay / yoksaymayi kaldir: /ignore ile ayni liste.
             "Yoksay", "Yoksaymayı kaldır" -> {
                 if (yoksayilanlar.contains(temizNick.lowercase())) {
-                    yoksayilanlar.remove(temizNick.lowercase())
+                    yoksayilanlar.remove(temizNick.lowercase()); engellenenleriYayinla()
                     mesajEkle(kanal, "** $temizNick artık yoksayılmıyor")
                 } else {
-                    yoksayilanlar.add(temizNick.lowercase())
+                    yoksayilanlar.add(temizNick.lowercase()); engellenenleriYayinla()
                     mesajEkle(kanal, "** $temizNick yoksayılıyor")
                 }
             }
