@@ -3164,7 +3164,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 }
                 if (ayarKategori == "dil") {
                     listOf("tr" to "🇹🇷  Türkçe", "en" to "🇬🇧  English",
-                        "fr" to "🇫🇷  Français").forEach { (kod, ad) ->
+                        "fr" to "🇫🇷  Français", "de" to "🇩🇪  Deutsch").forEach { (kod, ad) ->
                         item {
                             Text((if (Dil.secili == kod) "✓ " else "   ") + ad,
                                 fontSize = (yaziBoyutu + 6).sp,
@@ -3600,10 +3600,8 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text(t("Biliyor muydunuz?"), fontWeight = FontWeight.Bold, color = Pembe, fontSize = 18.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    t(t("DostYeri.Org sohbet sunucusuna DostyeriRC ile bağlanın!
-")) +
-                    t(t("Radyomuz: DostFM - dinle.dostfm.org
-")) +
+                    t("DostYeri.Org sohbet sunucusuna DostyeriRC ile bağlanın!\n") +
+                    t("Radyomuz: DostFM - dinle.dostfm.org\n") +
                     t("Reklam ve duyurularınız için: #Sohbet kanalına bekleriz."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (geceModu) Color.White else Color.Black
