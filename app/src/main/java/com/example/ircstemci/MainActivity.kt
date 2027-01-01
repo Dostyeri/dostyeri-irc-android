@@ -55,6 +55,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -1420,6 +1423,23 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             }
         } catch (_: Exception) { }
         radyoDurumunuSifirla()
+    }
+
+    // Giris ekrani play tusu ve ust bar simgesi ayni kapiyi
+    // kullanir. Karar arayuz durumundan degil RadyoTutucu'dan
+    // verilir; baglaninca cagrilan radyoAc() da calan/yuklenen
+    // radyoyu ikinci kez baslatmaz, ayni yayin devam eder.
+    fun radyoDegistir() {
+        if (RadyoTutucu.caliyor || RadyoTutucu.yukleniyor) radyoKapat()
+        else radyoAc()
+    }
+
+    fun radyoSesAyarla(deger: Float) {
+        radyoSes = deger
+        prefs.edit().putFloat("radyoSes", deger).apply()
+        try {
+            (RadyoTutucu.player ?: radyoPlayer)?.setVolume(deger, deger)
+        } catch (_: Exception) { }
     }
 
     // Servis + wake lock tek kapidan (BaglantiYasamDongusu) yonetilir;
@@ -3475,6 +3495,20 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("DostyeriRC", color = Color.White,
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f))
+                // Baglanmadan DostFM: ay isaretinin yaninda play/durdur.
+                // Beyaz alandaki buyuk tus + ses ayari da ayni durumu gosterir.
+                Text(when {
+                        radyoYukleniyor -> "⏳"
+                        radyoCaliyor -> "⏹"
+                        else -> "▶"
+                    }, color = Color.White, fontSize = 22.sp,
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = if (radyoCaliyor || radyoYukleniyor)
+                                "DostFM radyosunu kapat" else "DostFM radyosunu aç"
+                        }
+                        .clickable { radyoDegistir() }
+                        .padding(horizontal = 10.dp))
                 Text(if (geceModu) "☀" else "🌙", color = Color.White, fontSize = 22.sp,
                     modifier = Modifier.clickable {
                         geceModuDegistir(!geceModu)
@@ -3482,7 +3516,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("⚙", color = Color.White, fontSize = 24.sp,
                     modifier = Modifier.clickable { ayarKategori = "secim"; ayarlarAcik = true }.padding(horizontal = 6.dp))
             }
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Image(painter = painterResource(R.drawable.ic_dostyeri),
                 contentDescription = "DostyeriRC",
                 modifier = Modifier.height(150.dp))
@@ -3491,7 +3525,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("Dostyeri", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = if (geceModu) Color.White else Color.Black)
                 Text("RC", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = temaRengi)
             }
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             OutlinedTextField(value = nick, onValueChange = { nick = it },
                 label = { Text("Takma İsim", color = if (geceModu) Color(0xFFB0B0B0) else Color.Gray) }, singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -3509,15 +3543,27 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
             ) { Text("Bağlan") }
             Spacer(modifier = Modifier.height(12.dp))
             BaglantiDurumYazisi(client, geceModu, pingli = false)
-            if (radyoCaliyor || radyoYukleniyor) {
-                // Giris ekraninda da radyo durdurulabilsin.
-                TextButton(onClick = { radyoKapat() }) {
-                    Text(if (radyoYukleniyor) "Radyo Yükleniyor... (iptal)"
-                         else "Radyo Kapat",
-                        fontSize = (yaziBoyutu + 3).sp, color = temaRengi)
+            // Baglanmadan DostFM dinleme: play/durdur + ses ayari.
+            // Baglaninca ayni radyo devam eder (radyoAc cift baslatmaz).
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 32.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = { radyoDegistir() }) {
+                    Text(when {
+                        radyoYukleniyor -> "⏳ Yükleniyor (iptal)"
+                        radyoCaliyor -> "⏹ DostFM Kapat"
+                        else -> "▶ DostFM Dinle"
+                    })
                 }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text("🔊", fontSize = 18.sp)
+                Slider(value = radyoSes, onValueChange = { radyoSesAyarla(it) },
+                    modifier = Modifier.weight(1f)
+                        .semantics { contentDescription = "Radyo sesi" })
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text("Farklı bir sunucuya bağlan", fontSize = (yaziBoyutu + 4).sp, color = temaRengi,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { girilenSunucu = ""; sunucuDialog = true }
@@ -3566,6 +3612,27 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                 Text("DostYeri.Org", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 BaglantiDurumYazisi(client, geceModu, pingli = true)
             }
+            // Ozel Kilitleme (+D) kisayolu: menudekiyle ayni is.
+            // Acikken kapali kilit + belirgin zemin, kapaliyken acik kilit.
+            Text(if (ozelKilitAcik) "🔒" else "🔓", fontSize = 20.sp,
+                modifier = Modifier
+                    .background(
+                        if (ozelKilitAcik) Color(0xFFFFC107) else Color.Transparent,
+                        CircleShape)
+                    .semantics {
+                        contentDescription = if (ozelKilitAcik)
+                            "Özel kilitleme açık, kapatmak için dokun"
+                        else "Özel kilitleme kapalı, açmak için dokun"
+                    }
+                    .clickable {
+                        val acilacak = !ozelKilitAcik
+                        client.ozelKilitDegistir()
+                        Toast.makeText(context,
+                            if (acilacak) "Özel kilitleme açıldı, özel mesajlar kapalı"
+                            else "Özel kilitleme kapatıldı, özel mesajlar açık",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp))
             Text("+", color = Color.White, fontSize = 28.sp,
                 modifier = Modifier.clickable { kanalEkleAcik = true }.padding(horizontal = 14.dp, vertical = 6.dp))
             Box {
@@ -3586,12 +3653,7 @@ fun IrcTamEkran(modifier: Modifier = Modifier) {
                             Text("🔊 Radyo sesi", color = if (geceModu) Color.White else Color.Black,
                                 fontSize = (yaziBoyutu + 1).sp)
                             Slider(value = radyoSes, onValueChange = {
-                                radyoSes = it
-                                prefs.edit().putFloat("radyoSes", it).apply()
-                                try {
-                                    (RadyoTutucu.player ?: radyoPlayer)
-                                        ?.setVolume(it, it)
-                                } catch (_: Exception) { }
+                                radyoSesAyarla(it)
                             }, modifier = Modifier.width(200.dp))
                         }
                     }
