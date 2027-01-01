@@ -1,0 +1,30 @@
+name: Replace v2.6 Release Asset
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  replace-asset:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dostyeri-irc-apk
+          run-id: 53146571177
+          github-token: ${{ github.token }}
+          path: .
+      - name: Replace release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -la
+          apk="$(find . -maxdepth 2 -name '*.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" dostyeri-irc.apk
+          gh release upload v2.6 dostyeri-irc.apk --repo "${{ github.repository }}" --clobber
